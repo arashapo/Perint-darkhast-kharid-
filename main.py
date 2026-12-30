@@ -1521,17 +1521,27 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         layout = QHBoxLayout(root)
         layout.setContentsMargins(16, 16, 16, 16)
-        sidebar = QFrame()
-        sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(220)
-        add_shadow(sidebar)
-        menu = QVBoxLayout(sidebar)
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(220)
+        add_shadow(self.sidebar)
+        menu = QVBoxLayout(self.sidebar)
+        menu.setContentsMargins(8, 10, 8, 10)
+        header = QHBoxLayout()
         brand = QLabel("◈ سامانه خرید")
         brand.setObjectName("brand")
-        menu.addWidget(brand)
+        header.addWidget(brand, 1)
+        self.sidebar_toggle = button("◀", self.toggle_sidebar)
+        self.sidebar_toggle.setToolTip("جمع کردن منوی کناری")
+        self.sidebar_toggle.setFixedWidth(36)
+        header.addWidget(self.sidebar_toggle)
+        menu.addLayout(header)
         self.stack = QStackedWidget()
-        layout.addWidget(sidebar)  # در حالت راست‌چین، سمت راست
+        layout.addWidget(self.sidebar)  # در حالت راست‌چین، سمت راست
         layout.addWidget(self.stack, 1)
+        self.sidebar_brand = brand
+        self.sidebar_menu_buttons = []
+        self.sidebar_collapsed = False
 
         self.apply_style()
         self.dashboard = DashboardPage(self)
@@ -1557,6 +1567,7 @@ class MainWindow(QMainWindow):
             btn.setCheckable(True)
             self.nav.addButton(btn, page_index)
             menu.addWidget(btn)
+            self.sidebar_menu_buttons.append((btn, caption))
         menu.addStretch()
 
         self.toast_label = QLabel(root)
@@ -1567,6 +1578,27 @@ class MainWindow(QMainWindow):
         self.toast_timer.timeout.connect(self.toast_label.hide)
         self.animation = None
         self.go(1)
+
+    def toggle_sidebar(self):
+        self.sidebar_collapsed = not self.sidebar_collapsed
+        if self.sidebar_collapsed:
+            self.sidebar.setFixedWidth(68)
+            self.sidebar_brand.hide()
+            self.sidebar_toggle.setText("▶")
+            self.sidebar_toggle.setToolTip("باز کردن منوی کناری")
+            for btn, caption in self.sidebar_menu_buttons:
+                btn.setText("")
+                btn.setToolTip(caption)
+                btn.setFixedHeight(48)
+        else:
+            self.sidebar.setFixedWidth(220)
+            self.sidebar_brand.show()
+            self.sidebar_toggle.setText("◀")
+            self.sidebar_toggle.setToolTip("جمع کردن منوی کناری")
+            for btn, caption in self.sidebar_menu_buttons:
+                btn.setText(caption)
+                btn.setToolTip(caption)
+                btn.setFixedHeight(44)
 
     def apply_style(self):
         settings = self.store.data["settings"]
