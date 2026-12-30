@@ -798,6 +798,7 @@ class ExcelTemplateEngine:
                 idx = start + offset
                 ws.cell(row, offset * 2 + 1, f"<سمت{idx}>")
                 ws.cell(row, offset * 2 + 2, f"<امضاکننده{idx}>")
+        ws["A23"], ws["B23"] = "<سمت۷>", "<امضاکننده۷>"
         thin = Side(style="thin", color="333333")
         for row in ws.iter_rows(min_row=2, max_row=22, min_col=1, max_col=6):
             for cell in row:
@@ -810,7 +811,7 @@ class ExcelTemplateEngine:
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 1
         ws.page_setup.orientation = "portrait"; ws.page_setup.paperSize = ws.PAPERSIZE_A4
-        ws.print_area = "A1:F22"
+        ws.print_area = "A1:F23"
         wb.save(path)
 
     @classmethod
@@ -818,6 +819,7 @@ class ExcelTemplateEngine:
         openpyxl = cls.require_openpyxl()
         wb = openpyxl.load_workbook(template_path)
         base = wb.active
+        source = wb.copy_worksheet(base)
         for sheet in list(wb.worksheets):
             if sheet is not base:
                 wb.remove(sheet)
@@ -827,7 +829,7 @@ class ExcelTemplateEngine:
         snapshot = record.get("signers_snapshot") or signers
         for copy_name in copy_names:
             for page in range(pages):
-                ws = base if first else wb.copy_worksheet(base)
+                ws = base if first else wb.copy_worksheet(source)
                 first = False
                 ws.title = (("حسابداری" if copy_name == "حسابداری" else "انبار") + f"-{page+1}")[:31]
                 values = {
@@ -859,6 +861,7 @@ class ExcelTemplateEngine:
                 ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 1
                 if not ws.print_area:
                     ws.print_area = ws.calculate_dimension()
+        wb.remove(source)
         wb.save(output_path)
 
     @staticmethod
@@ -1269,30 +1272,16 @@ class PrintPage(Page):
     def render_preview(self):
         while self.preview.count():
             widget = self.preview.takeAt(0).widget()
-            widget.hide()
-            widget.deleteLater()
-        renderer, pages = self.job()
-        if not renderer:
-            empty = QLabel("هنوز درخواستی ذخیره نشده است.")
-            empty.setAlignment(Qt.AlignCenter)
-            self.preview.addWidget(empty)
-            return
-        width = 500 if self.paper.currentText() == "A4" else 360
-        ratio = self.devicePixelRatioF()
-        for name, page in pages:
-            image = QImage(int(width * ratio), int(width * ratio * renderer.H / renderer.W),
-                           QImage.Format_ARGB32)
-            image.fill(Qt.white)
-            painter = QPainter(image)
-            painter.scale(image.width() / renderer.W, image.height() / renderer.H)
-            renderer.paint(painter, page, name)
-            painter.end()
-            pixmap = QPixmap.fromImage(image)
-            pixmap.setDevicePixelRatio(ratio)
-            label = QLabel()
-            label.setPixmap(pixmap)
-            label.setAlignment(Qt.AlignCenter)
-            self.preview.addWidget(label)
+            if widget:
+                widget.deleteLater()
+        label = QLabel(
+            "قالب چاپ از فایل Excel خوانده می‌شود. برای دیدن چیدمان دقیق، «ویرایش قالب چاپ در Excel» را بزنید "
+            "و از بخش Print Preview اکسل استفاده کنید. خروجی PDF و چاپ مستقیماً از همین قالب ذخیره‌شده ساخته می‌شود."
+        )
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignCenter)
+        label.setMinimumHeight(110)
+        self.preview.addWidget(label)
 
     def page_size(self):
         return QPageSize(QPageSize.A4 if self.paper.currentText() == "A4" else QPageSize.A5)
