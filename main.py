@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
     QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
     QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem,
-    QVBoxLayout, QWidget)
+    QVBoxLayout, QWidget, QTextEdit)
 
 ITEMS_PER_PAGE = 10
 SIGNER_COUNT = 7
@@ -457,8 +457,16 @@ class RequestPage(Page):
         self.table = make_table(["ردیف", "شرح کالا", "مقدار درخواستی", "مقدار تصویبی",
                                  "برآورد قیمت", "ملاحظات"], editable=True)
         header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Interactive)
         header.setSectionResizeMode(0, QHeaderView.Fixed)
         self.table.setColumnWidth(0, 60)
+        header.setStretchLastSection(False)
+        self.table.verticalHeader().setVisible(True)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.verticalHeader().setDefaultSectionSize(48)
+        self.table.setWordWrap(True)
+        self.table.setTextElideMode(Qt.ElideNone)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectItems)
         self.table.setMinimumHeight(360)
         self.table.setItemDelegateForColumn(1, SuggestDelegate(lambda: self.store.suggestions("name"), self.table))
         self.table.setItemDelegateForColumn(5, SuggestDelegate(lambda: self.store.suggestions("note"), self.table))
@@ -467,7 +475,9 @@ class RequestPage(Page):
         self.total = QLabel()
         self.total.setObjectName("cardTitle")
         actions = row(button("افزودن ردیف", self.add_row, "primary"),
-                      button("ویرایش خانه", self.edit_cell), button("حذف ردیف", self.remove_row, "danger"))
+                      button("ویرایش خانه", self.edit_cell),
+                      button("نوشتن متن طولانی", self.edit_long_text),
+                      button("حذف ردیف", self.remove_row, "danger"))
         actions.addWidget(self.total)
         box.addLayout(actions)
         self.layout_.addWidget(frame)
@@ -509,6 +519,26 @@ class RequestPage(Page):
         if self.table.rowCount():
             self.table.setCurrentCell(index, column)
             self.table.editItem(self.table.item(index, column))
+
+    def edit_long_text(self):
+        item = self.table.currentItem()
+        if item is None:
+            QMessageBox.information(self, "ویرایش متن", "ابتدا سلول موردنظر را انتخاب کنید.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("ویرایش متن سلول")
+        dialog.resize(620, 420)
+        layout = QVBoxLayout(dialog)
+        editor = QTextEdit()
+        editor.setAcceptRichText(False)
+        editor.setPlainText(item.text())
+        editor.setPlaceholderText("متن طولانی را اینجا وارد کنید...")
+        layout.addWidget(editor)
+        buttons = row(button("ثبت متن", dialog.accept, "primary"),
+                      button("انصراف", dialog.reject))
+        layout.addLayout(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            item.setText(editor.toPlainText())
 
     def remove_row(self):
         index = self.table.currentRow()
