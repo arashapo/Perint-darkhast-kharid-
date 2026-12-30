@@ -371,16 +371,22 @@ class Store:
             words.remove(word)
 
     def forget_suggestion(self, field, word):
-        """واژه را از پیشنهادهای همان فیلد حذف می‌کند."""
+        """واژه را از حافظه آموخته‌شده حذف و در همان فیلد مسدود می‌کند."""
+        field = str(field)
         word = str(word or "").strip()
         if not word:
             return
+        learned = self.data.setdefault("learned_words", {})
         excluded = self.data.setdefault("excluded_words", {})
-        blocked = excluded.setdefault(str(field), [])
-        if not any(str(old).casefold() == word.casefold() for old in blocked):
-            blocked.append(word)
-            if not self.save():
-                blocked.remove(word)
+        old_learned = list(learned.get(field, []))
+        old_blocked = list(excluded.get(field, []))
+        learned[field] = [old for old in old_learned
+                          if str(old).strip().casefold() != word.casefold()]
+        if not any(str(old).strip().casefold() == word.casefold() for old in old_blocked):
+            excluded[field] = old_blocked + [word]
+        if not self.save():
+            learned[field] = old_learned
+            excluded[field] = old_blocked
 
     def suggestions(self, field):
         """پیشنهادها فقط از واژگان و سوابق مرتبط با همان فیلد ساخته می‌شوند."""
@@ -685,6 +691,10 @@ class RequestPage(Page):
             lambda: self.store.suggestions("name"),
             lambda word: self.store.remember_word("name", word),
             lambda word: self.store.forget_suggestion("name", word), self.table))
+        self.table.setItemDelegateForColumn(2, SuggestDelegate(
+            lambda: self.store.suggestions("qty"),
+            lambda word: self.store.remember_word("qty", word),
+            lambda word: self.store.forget_suggestion("qty", word), self.table))
         self.table.setItemDelegateForColumn(5, SuggestDelegate(
             lambda: self.store.suggestions("note"),
             lambda word: self.store.remember_word("note", word),
@@ -1039,8 +1049,28 @@ class ExcelTemplateEngine:
         wb.save(path)
 
     @classmethod
+    def validate_template(cls, template_path):
+        """بررسی ساختار فایل قالب بدون تغییر دادن آن."""
+        openpyxl = cls.require_openpyxl()
+        if not os.path.isfile(template_path):
+            raise FileNotFoundError(template_path)
+        if not str(template_path).lower().endswith(".xlsx"):
+            raise ValueError("قالب چاپ باید با فرمت XLSX باشد.")
+        wb = openpyxl.load_workbook(template_path, read_only=False, data_only=False)
+        try:
+            if not wb.worksheets:
+                raise ValueError("فایل Excel هیچ برگه‌ای برای چاپ ندارد.")
+            ws = wb.active
+            if ws.max_row < 1 or ws.max_column < 1:
+                raise ValueError("برگه فعال قالب چاپ خالی است.")
+            return True
+        finally:
+            wb.close()
+
+    @classmethod
     def build(cls, template_path, record, copy_names, output_path, paper_size="A4"):
         openpyxl = cls.require_openpyxl()
+        cls.validate_template(template_path)
         wb = openpyxl.load_workbook(template_path)
         base = wb.active
         source = wb.copy_worksheet(base)
@@ -1083,8 +1113,24 @@ class ExcelTemplateEngine:
                 ws.sheet_properties.pageSetUpPr.fitToPage = True
                 ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 1
                 ws.page_setup.paperSize = ws.PAPERSIZE_A5 if paper_size == "A5" else ws.PAPERSIZE_A4
-                if not ws.print_area:
-                    ws.print_area = ws.calculate_dimension()
+                # محدوده چاپ قدیمی قالب ممکن است ردیف‌های تازه را بیرون بگذارد؛
+                # محدوده فعلی را با تمام سلول‌های استفاده‌شده ادغام می‌کنیم.
+                from openpyxl.utils import range_boundaries, get_column_letter
+                used_area = ws.calculate_dimension()
+                if ws.print_area:
+                    try:
+                        old_area = str(ws.print_area).replace("$", "").split("!")[-1]
+                        min_col, min_row, max_col, max_row = range_boundaries(old_area)
+                        used_min_col, used_min_row, used_max_col, used_max_row = range_boundaries(used_area)
+                        min_col = min(min_col, used_min_col)
+                        min_row = min(min_row, used_min_row)
+                        max_col = max(max_col, used_max_col)
+                        max_row = max(max_row, used_max_row)
+                        used_area = (f"{get_column_letter(min_col)}{min_row}:"
+                                     f"{get_column_letter(max_col)}{max_row}")
+                    except (TypeError, ValueError):
+                        pass
+                ws.print_area = used_area
         wb.remove(source)
         wb.save(output_path)
 
@@ -1382,6 +1428,7 @@ class PrintPage(Page):
             QMessageBox.warning(self, "قالب", "فقط فایل XLSX پشتیبانی می‌شود.")
             return
         try:
+            ExcelTemplateEngine.validate_template(path)
             target = os.path.join(self.template_folder(), "purchase_template.xlsx")
             if os.path.abspath(path) != os.path.abspath(target):
                 shutil.copy2(path, target)
@@ -1407,6 +1454,7 @@ class PrintPage(Page):
                     self.store.data["settings"]["template_path"] = old_path
                     return
                 self.refresh_template_info()
+            ExcelTemplateEngine.validate_template(path)
             os.startfile(path)
         except Exception as error:
             show_error(self, "قالب Excel", "باز کردن یا ساخت قالب چاپ انجام نشد.", error)
@@ -1592,8 +1640,10 @@ class PrintPage(Page):
             if widget:
                 widget.deleteLater()
         label = QLabel(
-            "قالب چاپ از فایل Excel خوانده می‌شود. برای دیدن چیدمان دقیق، «ویرایش قالب چاپ در Excel» را بزنید "
-            "و از بخش Print Preview اکسل استفاده کنید. خروجی PDF و چاپ مستقیماً از همین قالب ذخیره‌شده ساخته می‌شود."
+            "چیدمان نهایی چاپ و PDF مستقیماً از قالب Excel ذخیره‌شده ساخته می‌شود. "
+            "برای مشاهده پیش‌نمایش واقعی، دکمه «چاپ» را بزنید؛ پیش‌نمایش خود Microsoft Excel باز می‌شود "
+            "و پیش از ارسال کار به چاپگر، تأیید جداگانه از شما گرفته خواهد شد. "
+            "تغییر اندازه جدول ورود اطلاعات، ظاهر قالب چاپ را تغییر نمی‌دهد."
         )
         label.setWordWrap(True)
         label.setAlignment(Qt.AlignCenter)
