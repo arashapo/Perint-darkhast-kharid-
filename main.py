@@ -1366,10 +1366,13 @@ class PrintPage(Page):
             target = os.path.join(self.template_folder(), "purchase_template.xlsx")
             if os.path.abspath(path) != os.path.abspath(target):
                 shutil.copy2(path, target)
+            old_path = self.store.data["settings"].get("template_path", "")
             self.store.data["settings"]["template_path"] = target
             if self.store.save():
                 self.refresh_template_info()
                 self.app.toast("قالب ذخیره شد")
+            else:
+                self.store.data["settings"]["template_path"] = old_path
         except Exception as error:
             show_error(self, "قالب Excel", "کپی فایل قالب انجام نشد.", error)
 
@@ -1491,12 +1494,25 @@ class PrintPage(Page):
         if item: self.scene.removeItem(item); self.render_preview()
 
     def save_template(self):
-        self.store.data["settings"]["template_elements"]=self.template_data()
-        if self.store.save(): self.render_preview(); self.app.toast("قالب سفارشی ذخیره شد")
+        old_elements = copy.deepcopy(self.store.data["settings"].get("template_elements", []))
+        self.store.data["settings"]["template_elements"] = self.template_data()
+        if self.store.save():
+            self.render_preview()
+            self.app.toast("قالب سفارشی ذخیره شد")
+        else:
+            self.store.data["settings"]["template_elements"] = old_elements
 
     def reset_template(self):
-        if not confirm(self,"تمام عناصر سفارشی حذف و قالب پایه بازیابی شود؟"): return
-        self.store.data["settings"]["template_elements"]=[]; self.store.save(); self.rebuild_editor(); self.render_preview()
+        if not confirm(self, "تمام عناصر سفارشی حذف و قالب پایه بازیابی شود؟"):
+            return
+        old_elements = copy.deepcopy(self.store.data["settings"].get("template_elements", []))
+        self.store.data["settings"]["template_elements"] = []
+        if self.store.save():
+            self.rebuild_editor()
+            self.render_preview()
+        else:
+            self.store.data["settings"]["template_elements"] = old_elements
+            self.rebuild_editor()
 
     def refresh(self, select=None):
         select = select or self.requests.currentData()
@@ -1538,12 +1554,12 @@ class PrintPage(Page):
         dialog.setDetailedText(
             "مهم: نشانه‌های داخل قالب را دقیقاً حفظ کنید؛ نام و املای آن‌ها را تغییر ندهید.\n\n"
             "<تاریخ>، <شماره>، <واحد>، <درخواست‌کننده>، <موضوع>، <جمع>، "
-            "<نسخه>، <صفحه>، <تعدادصفحه>\\n"
-            "<ردیف1> تا <ردیف10>\\n"
-            "<شرح1> تا <شرح10>\\n"
-            "<مقدار1> تا <مقدار10>\\n"
-            "<تصویبی1> تا <تصویبی10>\\n"
-            "<قیمت1> تا <قیمت10>\\n"
+            "<نسخه>، <صفحه>، <تعدادصفحه>\n"
+            "<ردیف1> تا <ردیف10>\n"
+            "<شرح1> تا <شرح10>\n"
+            "<مقدار1> تا <مقدار10>\n"
+            "<تصویبی1> تا <تصویبی10>\n"
+            "<قیمت1> تا <قیمت10>\n"
             "<ملاحظات1> تا <ملاحظات10>"
         )
         dialog.setStandardButtons(QMessageBox.Ok)
@@ -1591,10 +1607,12 @@ class PrintPage(Page):
             raise RuntimeError("ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
         template = self.store.data["settings"].get("template_path", "")
         if not template or not os.path.isfile(template) or not template.lower().endswith(".xlsx"):
+            old_path = self.store.data["settings"].get("template_path", "")
             template = os.path.join(self.template_folder(), "purchase_template.xlsx")
             ExcelTemplateEngine.create_default(template)
             self.store.data["settings"]["template_path"] = template
             if not self.store.save():
+                self.store.data["settings"]["template_path"] = old_path
                 raise RuntimeError("مسیر قالب ذخیره نشد.")
             self.refresh_template_info()
         output = os.path.join(tempfile.gettempdir(), "purchase-print-" + uuid.uuid4().hex + ".xlsx")
