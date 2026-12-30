@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog,
     QFileDialog, QFontComboBox, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem,
     QVBoxLayout, QWidget)
 
 ITEMS_PER_PAGE = 10
@@ -140,7 +140,8 @@ class Store:
         except (TypeError, ValueError): size = 10
         self.data = {"requests": clean_requests, "goods": clean_goods, "signers": clean_signers,
                      "settings": {"font": self._text(settings.get("font","")), "size": size,
-                                  "animations": bool(settings.get("animations", True))}}
+                                  "animations": bool(settings.get("animations", True)),
+                                  "template_elements": [e for e in settings.get("template_elements", []) if isinstance(e, dict)][:100]}}
 
     def save(self):
         temp = self.path + ".tmp"
@@ -748,8 +749,9 @@ class FormRenderer:
     """ترسیم فرم در مختصات منطقی ۱۰۰۰×۱۴۱۴ (نسبت A4 و A5 یکسان است)."""
     W, H = 1000, 1414
 
-    def __init__(self, request, signers, family):
+    def __init__(self, request, signers, family, template_elements=None):
         self.request, self.signers, self.family = request, request.get('signers_snapshot', signers), family
+        self.template_elements = template_elements or []
 
     def page_count(self):
         return max(1, -(-len(self.request["items"]) // ITEMS_PER_PAGE))
@@ -824,6 +826,48 @@ class FormRenderer:
                 name = f"{s['first']} {s['last']}".strip()
                 self.text(painter, QRectF(rect.x(), rect.y() + 4, width, 34), s["role"], 17, True)
                 self.text(painter, QRectF(rect.x(), rect.y() + 38, width, 34), name, 17)
+        for element in self.template_elements:
+            if element.get("page", "all") not in ("all", str(page)):
+                continue
+            rect = QRectF(float(element.get("x", 80)), float(element.get("y", 500)),
+                          max(10, float(element.get("w", 220))), max(10, float(element.get("h", 60))))
+            painter.save()
+            painter.translate(rect.center())
+            painter.rotate(float(element.get("rotation", 0)))
+            rect.moveCenter(QPoint(0, 0))
+            color = QColor(element.get("color", "#222222"))
+            painter.setPen(QPen(color, max(1, float(element.get("line", 1)))))
+            if element.get("kind") == "box":
+                painter.drawRect(rect)
+            elif element.get("kind") == "line":
+                painter.drawLine(rect.topLeft(), rect.bottomRight())
+            else:
+                font = QFont(self.family)
+                font.setPixelSize(max(7, int(element.get("size", 20))))
+                font.setBold(bool(element.get("bold", False)))
+                painter.setFont(font)
+                painter.drawText(rect.adjusted(4, 2, -4, -2), int(Qt.AlignCenter | Qt.TextWordWrap), str(element.get("text", "متن جدید")))
+            painter.restore()
+
+
+class TemplateItem(QGraphicsRectItem):
+    def __init__(self, data):
+        self.data = copy.deepcopy(data)
+        super().__init__(0, 0, max(10, float(data.get("w", 220))), max(10, float(data.get("h", 60))))
+        self.setPos(float(data.get("x", 80)), float(data.get("y", 500)))
+        self.setRotation(float(data.get("rotation", 0)))
+        self.setFlags(QGraphicsRectItem.ItemIsMovable | QGraphicsRectItem.ItemIsSelectable |
+                      QGraphicsRectItem.ItemSendsGeometryChanges)
+        self.setPen(QPen(QColor("#1687d9"), 2, Qt.DashLine))
+        self.setBrush(QColor(40, 130, 210, 24))
+        self.label = QGraphicsTextItem(self)
+        self.label.setDefaultTextColor(QColor("#202a36"))
+        self.label.setPlainText(str(data.get("text", "متن جدید")) if data.get("kind") == "text" else ("کادر" if data.get("kind") == "box" else "خط"))
+        self.label.setPos(5, 4)
+        self.label.setTextWidth(max(20, self.rect().width()-10))
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.data["x"], self.data["y"] = self.pos().x(), self.pos().y()
 
 
 class PrintPage(Page):
@@ -846,9 +890,96 @@ class PrintPage(Page):
         self.preview = QVBoxLayout()
         self.preview.setSpacing(16)
         self.layout_.addLayout(self.preview)
+        tools_frame, tools = card("ویرایشگر قالب چاپ — عناصر سفارشی")
+        self.scene = QGraphicsScene(0, 0, 500, 707, self)
+        self.editor_view = QGraphicsView(self.scene)
+        self.editor_view.setMinimumHeight(420)
+        self.editor_view.setSceneRect(0, 0, 500, 707)
+        self.editor_view.setDragMode(QGraphicsView.RubberBandDrag)
+        self.editor_view.setStyleSheet("QGraphicsView {background:#eef2f6;border:1px solid #b8c5d3;}")
+        tools.addWidget(self.editor_view)
+        tools.addLayout(row(button("افزودن متن", lambda: self.add_element("text"), "primary"),
+                            button("افزودن کادر", lambda: self.add_element("box")),
+                            button("افزودن خط", lambda: self.add_element("line")),
+                            button("حذف انتخاب", self.delete_element, "danger")))
+        self.x_spin, self.y_spin = QSpinBox(), QSpinBox()
+        self.w_spin, self.h_spin = QSpinBox(), QSpinBox()
+        self.rot_spin, self.size_spin = QSpinBox(), QSpinBox()
+        for spin, maximum in ((self.x_spin,1000),(self.y_spin,1414),(self.w_spin,1000),(self.h_spin,1414)):
+            spin.setRange(0, maximum)
+        self.w_spin.setMinimum(10); self.h_spin.setMinimum(10)
+        self.rot_spin.setRange(-360,360); self.size_spin.setRange(7,100); self.size_spin.setValue(20)
+        self.text_edit = QLineEdit(); self.text_edit.setPlaceholderText("متن عنصر انتخاب‌شده")
+        tools.addLayout(row(QLabel("X"),self.x_spin,QLabel("Y"),self.y_spin,QLabel("عرض"),self.w_spin,QLabel("ارتفاع"),self.h_spin,stretch=False))
+        tools.addLayout(row(QLabel("چرخش"),self.rot_spin,QLabel("اندازه قلم"),self.size_spin,self.text_edit,stretch=False))
+        tools.addLayout(row(button("اعمال تغییرات", self.apply_element, "primary"),
+                            button("ذخیره قالب", self.save_template, "primary"),
+                            button("بازگردانی قالب اولیه", self.reset_template, "danger")))
+        self.layout_.addWidget(tools_frame)
+        tools_frame.setVisible(False)
+        self.editor_frame = tools_frame
+        self.layout_.addWidget(button("باز/بستن ویرایشگر قالب", lambda: self.editor_frame.setVisible(not self.editor_frame.isVisible())))
+        self.scene.selectionChanged.connect(self.load_selected)
+        for spin in (self.x_spin,self.y_spin,self.w_spin,self.h_spin,self.rot_spin):
+            spin.valueChanged.connect(self.apply_element)
         self.layout_.addStretch()
 
+    def template_data(self):
+        result = []
+        for item in self.scene.items():
+            if isinstance(item, TemplateItem):
+                d = copy.deepcopy(item.data)
+                d.update(x=item.pos().x(), y=item.pos().y(), w=item.rect().width(), h=item.rect().height(), rotation=item.rotation())
+                if item.data.get("kind") == "text":
+                    d["text"] = item.label.toPlainText()
+                result.append(d)
+        return result
+
+    def rebuild_editor(self):
+        self.scene.clear()
+        for data in self.store.data["settings"].get("template_elements", []):
+            self.scene.addItem(TemplateItem(data))
+
+    def add_element(self, kind):
+        data = {"kind":kind,"x":100,"y":450,"w":220,"h":60,"rotation":0,"text":"متن جدید","size":20,"color":"#222222","line":1,"page":"all"}
+        item = TemplateItem(data); self.scene.addItem(item); item.setSelected(True); self.load_selected()
+
+    def selected_item(self):
+        return next((i for i in self.scene.selectedItems() if isinstance(i, TemplateItem)), None)
+
+    def load_selected(self):
+        item = self.selected_item()
+        if not item: return
+        for spin in (self.x_spin,self.y_spin,self.w_spin,self.h_spin,self.rot_spin): spin.blockSignals(True)
+        self.x_spin.setValue(int(item.pos().x())); self.y_spin.setValue(int(item.pos().y()))
+        self.w_spin.setValue(int(item.rect().width())); self.h_spin.setValue(int(item.rect().height()))
+        self.rot_spin.setValue(int(item.rotation()))
+        self.text_edit.setText(item.data.get("text","")); self.size_spin.setValue(int(item.data.get("size",20)))
+        for spin in (self.x_spin,self.y_spin,self.w_spin,self.h_spin,self.rot_spin): spin.blockSignals(False)
+
+    def apply_element(self, *_):
+        item = self.selected_item()
+        if not item: return
+        item.setPos(self.x_spin.value(),self.y_spin.value()); item.setRect(0,0,self.w_spin.value(),self.h_spin.value())
+        item.setRotation(self.rot_spin.value()); item.label.setTextWidth(max(20,item.rect().width()-10))
+        if item.data.get("kind") == "text": item.label.setPlainText(self.text_edit.text())
+        item.data.update(text=self.text_edit.text(),size=self.size_spin.value(),x=item.pos().x(),y=item.pos().y(),w=item.rect().width(),h=item.rect().height(),rotation=item.rotation())
+        self.render_preview()
+
+    def delete_element(self):
+        item=self.selected_item()
+        if item: self.scene.removeItem(item); self.render_preview()
+
+    def save_template(self):
+        self.store.data["settings"]["template_elements"]=self.template_data()
+        if self.store.save(): self.render_preview(); self.app.toast("قالب سفارشی ذخیره شد")
+
+    def reset_template(self):
+        if not confirm(self,"تمام عناصر سفارشی حذف و قالب پایه بازیابی شود؟"): return
+        self.store.data["settings"]["template_elements"]=[]; self.store.save(); self.rebuild_editor(); self.render_preview()
+
     def refresh(self, select=None):
+        self.rebuild_editor()
         select = select or self.requests.currentData()
         self.requests.blockSignals(True)
         self.requests.clear()
@@ -865,7 +996,7 @@ class PrintPage(Page):
                        if r["id"] == self.requests.currentData()), None)
         if not record:
             return None, []
-        renderer = FormRenderer(record, self.store.data["signers"], QApplication.font().family())
+        renderer = FormRenderer(record, self.store.data["signers"], QApplication.font().family(), self.store.data["settings"].get("template_elements", []))
         choice = self.copies.currentText()
         names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [choice]
         return renderer, [(n, p) for n in names for p in range(renderer.page_count())]
