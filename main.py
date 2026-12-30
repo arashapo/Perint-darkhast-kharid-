@@ -711,8 +711,14 @@ class SignersPage(GridEditorPage):
         self.box.addLayout(row(button("ذخیره امضاکنندگان", self.save, "primary")))
         self.fill(self.store.data["signers"])
 
+    def refresh(self):
+        if not self.dirty:
+            self.fill(self.store.data["signers"])
+
     def save(self):
-        self.store.data["signers"] = self.read()
+        records = self.read()[:SIGNER_COUNT]
+        records += [{"first": "", "last": "", "role": ""} for _ in range(SIGNER_COUNT-len(records))]
+        self.store.data["signers"] = records
         if self.store.save():
             self.dirty = False
             self.app.toast("امضاکنندگان ذخیره شدند")
@@ -811,6 +817,8 @@ class PrintPage(Page):
             combo.currentIndexChanged.connect(lambda _: self.render_preview())
         box.addLayout(row(QLabel("درخواست:"), self.requests))
         box.addLayout(row(QLabel("نسخه:"), self.copies, QLabel("کاغذ:"), self.paper))
+        self.separate_pdf = QCheckBox("ذخیره نسخه حسابداری و انبار در دو فایل جدا")
+        box.addWidget(self.separate_pdf)
         box.addLayout(row(button("ذخیره PDF", self.export_pdf, "primary", QStyle.SP_DialogSaveButton),
                           button("چاپ", self.print_form)))
         self.layout_.addWidget(frame)
@@ -898,15 +906,23 @@ class PrintPage(Page):
             return
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
-        writer = QPdfWriter(path)
-        writer.setResolution(300)
-        writer.setPageSize(self.page_size())
-        writer.setPageOrientation(QPageLayout.Portrait)
-        writer.setPageMargins(QMarginsF(5, 5, 5, 5), QPageLayout.Millimeter)
-        if self.draw_job(writer, renderer, pages):
-            self.app.toast("فایل PDF ذخیره شد")
-        else:
-            QMessageBox.critical(self, "PDF", "ساخت فایل ناموفق بود؛ شاید فایل باز است.")
+        jobs = [(path, pages)]
+        if self.separate_pdf.isChecked() and self.copies.currentIndex() == 0:
+            base, _ = os.path.splitext(path)
+            jobs = [(base + "-hesabdari.pdf", [(n,p) for n,p in pages if n == "حسابداری"]),
+                    (base + "-anbar.pdf", [(n,p) for n,p in pages if n == "انبار"])]
+        try:
+            for target, target_pages in jobs:
+                writer = QPdfWriter(target)
+                writer.setResolution(300)
+                writer.setPageSize(self.page_size())
+                writer.setPageOrientation(QPageLayout.Portrait)
+                writer.setPageMargins(QMarginsF(5, 5, 5, 5), QPageLayout.Millimeter)
+                if not self.draw_job(writer, renderer, target_pages) or not os.path.exists(target) or os.path.getsize(target) == 0:
+                    raise OSError("ساخت یکی از فایل‌های PDF ناموفق بود.")
+            self.app.toast("PDF با موفقیت ذخیره شد")
+        except OSError as error:
+            QMessageBox.critical(self, "PDF", f"ذخیره PDF کامل نشد:\n{error}")
 
     def print_form(self):
         renderer, pages = self.job()
@@ -939,6 +955,8 @@ class SettingsPage(Page):
         box.addLayout(row(QLabel("اندازه:"), self.size))
         box.addWidget(self.animations)
         box.addLayout(row(button("اعمال و ذخیره", self.apply, "primary")))
+        box.addLayout(row(button("تهیه نسخه پشتیبان", self.backup, "primary"),
+                          button("بازیابی نسخه پشتیبان", self.restore, "danger")))
         info = QLabel("محل ذخیره اطلاعات:\n" + self.store.path)
         info.setWordWrap(True)
         info.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -953,6 +971,26 @@ class SettingsPage(Page):
         if self.store.save():
             self.app.apply_style()
             self.app.toast("تنظیمات ذخیره شد")
+
+    def backup(self):
+        path, _ = QFileDialog.getSaveFileName(self, "ذخیره نسخه پشتیبان", "purchase-backup.json", "JSON (*.json)")
+        if not path: return
+        if not path.lower().endswith(".json"): path += ".json"
+        if self.store.create_backup(path): self.app.toast("نسخه پشتیبان ساخته شد")
+
+    def restore(self):
+        path, _ = QFileDialog.getOpenFileName(self, "انتخاب نسخه پشتیبان", "", "JSON (*.json)")
+        if not path or not confirm(self, "اطلاعات فعلی با محتوای نسخه پشتیبان جایگزین شود؟"): return
+        if self.store.restore_backup(path):
+            self.app.request.load(None)
+            self.app.dashboard.refresh()
+            self.app.history.refresh()
+            self.app.catalog.dirty = self.app.signers.dirty = False
+            self.app.catalog.refresh()
+            self.app.signers.refresh()
+            self.app.printing.refresh()
+            self.app.apply_style()
+            self.app.toast("نسخه پشتیبان بازیابی شد")
 
 
 # ───────────────────────── پنجره اصلی ─────────────────────────
