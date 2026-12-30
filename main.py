@@ -1782,8 +1782,10 @@ QScrollArea, #pageBody, QStackedWidget { background: transparent; }
     border: 1px solid #cbd9e8;
     border-radius: 24px;
 }
-#printControlCard, #card#card {
+#printControlCard {
     background: rgba(255,255,255,205);
+    border: 1px solid rgba(255,255,255,245);
+    border-radius: 20px;
 }
 #printPreviewFrame {
     background: rgba(239,246,252,190);
