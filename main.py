@@ -455,7 +455,7 @@ class RequestPage(Page):
         section_title.setObjectName("cardTitle")
         section_header.addWidget(section_title)
         section_header.addStretch()
-        section_header.addWidget(button("پرینت درخواست", self.print_request, "primary", QStyle.SP_DialogPrintButton))
+        section_header.addWidget(button("پرینت درخواست", self.print_request, "primary"))
         box.addLayout(section_header)
         self.table = make_table(["ردیف", "شرح کالا", "مقدار درخواستی", "مقدار تصویبی",
                                  "برآورد قیمت", "ملاحظات"], editable=True)
