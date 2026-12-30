@@ -448,7 +448,15 @@ class RequestPage(Page):
                           button("شماره خودکار", self.auto_number)))
         self.layout_.addWidget(frame)
 
-        frame, box = card("اقلام درخواستی")
+        frame, box = card()
+        section_header = QHBoxLayout()
+        section_header.setDirection(QHBoxLayout.RightToLeft)
+        section_title = QLabel("اقلام درخواستی")
+        section_title.setObjectName("cardTitle")
+        section_header.addWidget(section_title)
+        section_header.addStretch()
+        section_header.addWidget(button("پرینت درخواست", self.print_request, "primary", QStyle.SP_DialogPrintButton))
+        box.addLayout(section_header)
         self.table = make_table(["ردیف", "شرح کالا", "مقدار درخواستی", "مقدار تصویبی",
                                  "برآورد قیمت", "ملاحظات"], editable=True)
         header = self.table.horizontalHeader()
@@ -618,6 +626,11 @@ class RequestPage(Page):
     def save_and_print(self):
         if self.save():
             self.app.show_print(self.current_id)
+
+    def print_request(self):
+        # ابتدا اطلاعات و ویرایشگر فعال ذخیره می‌شوند؛ سپس چاپ مستقیم اجرا می‌شود.
+        if self.save():
+            self.app.printing.print_request(self.current_id, self)
 
 
 class HistoryPage(Page):
@@ -867,7 +880,7 @@ class ExcelTemplateEngine:
         wb.save(output_path)
 
     @staticmethod
-    def excel_action(workbook_path, output_pdf=None):
+    def excel_action(workbook_path, output_pdf=None, printer_name=None):
         script = r"""
 $ErrorActionPreference = 'Stop'
 $excel = $null
@@ -876,6 +889,13 @@ try {
   $excel = New-Object -ComObject Excel.Application
   $excel.Visible = $false
   $excel.DisplayAlerts = $false
+  if ($env:PRINTER_NAME) {
+    $target = Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq $env:PRINTER_NAME } | Select-Object -First 1
+    if ($target -eq $null) { throw "چاپگر انتخاب‌شده در ویندوز پیدا نشد: $env:PRINTER_NAME" }
+    $activePrinter = "$($target.Name) on $($target.PortName)"
+    try { $excel.ActivePrinter = $activePrinter }
+    catch { $excel.ActivePrinter = $target.Name }
+  }
   $book = $excel.Workbooks.Open($env:PRINTER_XLSX)
   if ($env:PRINTER_MODE -eq 'pdf') { $book.ExportAsFixedFormat(0, $env:PRINTER_PDF) }
   else { $book.PrintOut() }
@@ -887,6 +907,7 @@ try {
         encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
         env = os.environ.copy()
         env["PRINTER_XLSX"] = workbook_path
+        env["PRINTER_NAME"] = printer_name or ""
         env["PRINTER_MODE"] = "pdf" if output_pdf else "print"
         if output_pdf: env["PRINTER_PDF"] = output_pdf
         result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -1341,18 +1362,32 @@ class PrintPage(Page):
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             QMessageBox.critical(self, "خروجی Excel", f"ساخت PDF انجام نشد:\n{error}\n\nبرای چاپ و PDF، Microsoft Excel باید روی ویندوز نصب باشد.")
 
-    def print_form(self):
+    def print_request(self, request_id, parent=None):
+        # انتخاب درخواست در مرکز چاپ بدون جابه‌جایی کاربر به سربرگ چاپ
+        self.refresh(request_id)
+        self.print_form(parent)
+
+    def print_form(self, parent=None):
         if not self.requests.currentData():
-            QMessageBox.information(self, "چاپ", "ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
+            QMessageBox.information(parent or self, "چاپ", "ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
+            return
+        printer = QPrinter(QPrinter.HighResolution)
+        dialog = QPrintDialog(printer, parent or self)
+        dialog.setWindowTitle("انتخاب چاپگر ویندوز")
+        if dialog.exec() != QDialog.Accepted:
+            return
+        printer_name = printer.printerName().strip()
+        if not printer_name:
+            QMessageBox.warning(parent or self, "چاپ", "چاپگری انتخاب نشده است.")
             return
         names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [self.copies.currentText()]
         book = None
         try:
             book = self._make_excel_output(names)
-            ExcelTemplateEngine.excel_action(book)
-            self.app.toast("فرم از طریق Excel به چاپگر پیش‌فرض ارسال شد")
+            ExcelTemplateEngine.excel_action(book, printer_name=printer_name)
+            self.app.toast(f"درخواست برای چاپگر «{printer_name}» ارسال شد")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            QMessageBox.critical(self, "چاپ Excel", f"چاپ انجام نشد:\n{error}\n\nبرای چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
+            QMessageBox.critical(parent or self, "چاپ Excel", f"چاپ انجام نشد:\n{error}\n\nبرای چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
         finally:
             if book and os.path.exists(book):
                 try: os.remove(book)
