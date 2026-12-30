@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import uuid
+import traceback
 
 from PySide6.QtCore import (QUrl, Qt, QEasingCurve, QMarginsF, QPoint, QPropertyAnimation, QRectF,
                             QStandardPaths, QStringListModel, QTimer)
@@ -40,6 +41,38 @@ def to_number(text):
         return float(clean)
     except ValueError:
         return None
+
+
+def show_error(parent, title, message, error):
+    """نمایش پیام فارسی؛ جزئیات فنی فقط در بخش بازشونده قرار می‌گیرد."""
+    if isinstance(error, PermissionError):
+        summary = "دسترسی لازم برای انجام این کار وجود ندارد. مجوز فایل یا پوشه را بررسی کنید."
+    elif isinstance(error, FileNotFoundError):
+        summary = "فایل یا مسیر موردنظر پیدا نشد. مسیر انتخاب‌شده را بررسی کنید."
+    elif isinstance(error, subprocess.TimeoutExpired):
+        summary = "زمان مجاز عملیات به پایان رسید. دوباره تلاش کنید و از باز بودن برنامه‌های موردنیاز مطمئن شوید."
+    elif isinstance(error, ImportError):
+        summary = "یکی از کتابخانه‌های موردنیاز نصب نیست. راهنمای نصب را بررسی کنید."
+    elif isinstance(error, OSError):
+        summary = "هنگام خواندن، نوشتن یا دسترسی به فایل خطایی رخ داد."
+    elif isinstance(error, (ValueError, TypeError)):
+        summary = "اطلاعات واردشده یا ساختار فایل معتبر نیست."
+    else:
+        summary = "عملیات با خطا روبه‌رو شد. جزئیات فنی در بخش «جزئیات» قابل مشاهده است."
+    box = QMessageBox(QMessageBox.Critical, title, message, parent=parent)
+    box.setInformativeText(summary)
+    try:
+        details = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+    except Exception:
+        details = str(error)
+    cause = error.__cause__
+    while cause is not None:
+        details += "\nعلت داخلی:\n" + "".join(
+            traceback.format_exception(type(cause), cause, cause.__traceback__))
+        cause = cause.__cause__
+    box.setDetailedText(details or str(error))
+    box.setStandardButtons(QMessageBox.Ok)
+    box.exec()
 
 
 def money(value):
@@ -123,8 +156,7 @@ def build_default_goods():
         ("ابزار عمومی و ملزومات تعمیرات", "عدد",
          ["متر اندازه‌گیری", "تراز دستی", "پیچ‌گوشتی دوسو", "پیچ‌گوشتی چهارسو",
           "آچار فرانسه", "آچار آلن", "انبردست", "دم‌باریک", "چکش معمولی",
-          "گیره رومیزی", "جعبه ابزار", "نردبان اداری", "چراغ قوه", "کاتر اداری",
-          "تیغ یدک کاتر"],
+          "گیره رومیزی", "جعبه ابزار", "نردبان اداری", "چراغ قوه", "چراغ پیشانی"],
          ["سایز کوچک", "سایز متوسط", "سایز بزرگ", "طول ۳ متر",
           "طول ۵ متر", "طول ۷٫۵ متر", "مدل فلزی", "مدل عایق‌دار"]),
         ("نظافت و بهداشت محیط", "عدد",
@@ -281,11 +313,11 @@ class Store:
                 os.fsync(handle.fileno())
             os.replace(temp, self.path)
             return True
-        except OSError as error:
+        except Exception as error:
             try:
                 if os.path.exists(temp): os.remove(temp)
             except OSError: pass
-            QMessageBox.critical(None, "خطای ذخیره", str(error))
+            show_error(None, "خطای ذخیره", "اطلاعات برنامه ذخیره نشد.", error)
             return False
 
     def create_backup(self, destination):
@@ -294,7 +326,7 @@ class Store:
             shutil.copy2(self.path, destination)
             return True
         except OSError as error:
-            QMessageBox.critical(None, "پشتیبان‌گیری", str(error))
+            show_error(None, "پشتیبان‌گیری", "ساخت نسخه پشتیبان انجام نشد.", error)
             return False
 
     def restore_backup(self, source):
@@ -307,8 +339,8 @@ class Store:
                 self.data = old
                 return False
             return True
-        except (OSError, ValueError, TypeError) as error:
-            QMessageBox.critical(None, "بازیابی پشتیبان", f"فایل پشتیبان معتبر نیست:\n{error}")
+        except Exception as error:
+            show_error(None, "بازیابی پشتیبان", "فایل پشتیبان قابل خواندن یا بازیابی نیست.", error)
             return False
 
     def goods_names(self):
@@ -1326,7 +1358,7 @@ class PrintPage(Page):
                 self.refresh_template_info()
                 self.app.toast("قالب ذخیره شد")
         except OSError as error:
-            QMessageBox.critical(self, "قالب", f"کپی قالب انجام نشد:\n{error}")
+            show_error(self, "قالب Excel", "کپی فایل قالب انجام نشد.", error)
 
     def open_office_template(self):
         path = self.store.data["settings"].get("template_path", "")
@@ -1340,7 +1372,7 @@ class PrintPage(Page):
                 self.refresh_template_info()
             os.startfile(path)
         except (OSError, AttributeError, RuntimeError) as error:
-            QMessageBox.critical(self, "قالب Excel", f"باز کردن یا ساخت قالب ممکن نشد:\n{error}")
+            show_error(self, "قالب Excel", "باز کردن یا ساخت قالب چاپ انجام نشد.", error)
 
     def copy_logo_to_clipboard(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1367,7 +1399,7 @@ class PrintPage(Page):
                 self, "نشان سازمانی",
                 "تصویر نشان در حافظه موقت کپی شد. در Word یا Excel روی محل موردنظر کلیک کنید و Ctrl+V بزنید؛ سپس اندازه و جای آن را تنظیم و فایل قالب را ذخیره کنید.")
         except OSError as error:
-            QMessageBox.critical(self, "نشان سازمانی", f"ذخیره تصویر انجام نشد:\n{error}")
+            show_error(self, "نشان سازمانی", "ذخیره یا آماده‌سازی تصویر نشان سازمانی انجام نشد.", error)
 
     def clear_office_template(self):
         self.store.data["settings"]["template_path"] = ""
@@ -1575,8 +1607,8 @@ class PrintPage(Page):
                 finally:
                     if os.path.exists(book): os.remove(book)
                 self.app.toast("PDF از قالب Excel ذخیره شد")
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            QMessageBox.critical(self, "خروجی Excel", f"ساخت PDF انجام نشد:\n{error}\n\nبرای چاپ و PDF، Microsoft Excel باید روی ویندوز نصب باشد.")
+        except Exception as error:
+            show_error(self, "خروجی PDF", "ساخت فایل PDF انجام نشد. برای این عملیات باید Microsoft Excel روی ویندوز نصب باشد.", error)
 
     def print_request(self, request_id, parent=None):
         # انتخاب درخواست در مرکز چاپ بدون جابه‌جایی کاربر به سربرگ چاپ
@@ -1612,8 +1644,8 @@ class PrintPage(Page):
                 return
             ExcelTemplateEngine.excel_action(book, printer_name=printer_name)
             self.app.toast(f"درخواست برای چاپگر «{printer_name}» ارسال شد")
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            QMessageBox.critical(host, "پیش‌نمایش و چاپ", f"عملیات چاپ انجام نشد:\n{error}\n\nبرای پیش‌نمایش و چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
+        except Exception as error:
+            show_error(host, "پیش‌نمایش و چاپ", "پیش‌نمایش یا چاپ انجام نشد. برای این عملیات باید Microsoft Excel روی ویندوز نصب باشد.", error)
         finally:
             if book and os.path.exists(book):
                 try: os.remove(book)
@@ -1857,9 +1889,27 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("مدیریت درخواست خرید")
     app.setLayoutDirection(Qt.RightToLeft)
-    window = MainWindow()
-    window.show()
-    return app.exec()
+
+    def handle_unhandled_error(exc_type, exc_value, exc_traceback):
+        if issubclass(exc_type, KeyboardInterrupt):
+            return
+        error = exc_value if isinstance(exc_value, BaseException) else RuntimeError(str(exc_value))
+        show_error(None, "خطای پیش‌بینی‌نشده", "برنامه با خطای پیش‌بینی‌نشده روبه‌رو شد. اطلاعات ذخیره‌شده عمداً حذف نمی‌شوند.", error)
+
+    sys.excepthook = handle_unhandled_error
+    try:
+        window = MainWindow()
+        if window.store.load_error:
+            notice = QMessageBox(QMessageBox.Warning, "بازیابی اطلاعات",
+                                 "فایل اطلاعات قبلی قابل خواندن نبود. نسخه آسیب‌دیده نگه داشته شده و بانک اولیه ساخته شده است.",
+                                 parent=window)
+            notice.setDetailedText(window.store.load_error)
+            notice.exec()
+        window.show()
+        return app.exec()
+    except Exception as error:
+        show_error(None, "اجرای برنامه", "برنامه نتوانست به‌درستی راه‌اندازی شود.", error)
+        return 1
 
 
 if __name__ == "__main__":
