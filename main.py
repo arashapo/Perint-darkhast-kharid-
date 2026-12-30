@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog,
     QFileDialog, QFontComboBox, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem,
+    QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem, QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem,
     QVBoxLayout, QWidget)
 
 ITEMS_PER_PAGE = 10
@@ -891,10 +892,10 @@ class PrintPage(Page):
         self.preview.setSpacing(16)
         self.layout_.addLayout(self.preview)
         tools_frame, tools = card("ویرایشگر قالب چاپ — عناصر سفارشی")
-        self.scene = QGraphicsScene(0, 0, 500, 707, self)
+        self.scene = QGraphicsScene(0, 0, 1000, 1414, self)
         self.editor_view = QGraphicsView(self.scene)
         self.editor_view.setMinimumHeight(420)
-        self.editor_view.setSceneRect(0, 0, 500, 707)
+        self.editor_view.setSceneRect(0, 0, 1000, 1414)
         self.editor_view.setDragMode(QGraphicsView.RubberBandDrag)
         self.editor_view.setStyleSheet("QGraphicsView {background:#eef2f6;border:1px solid #b8c5d3;}")
         tools.addWidget(self.editor_view)
