@@ -182,7 +182,26 @@ class Store:
             return False
 
     def goods_names(self):
-        return [g["name"] for g in self.data["goods"] if g.get("name")]
+        return self.suggestions("name")
+
+    def suggestions(self, field):
+        """پیشنهادها از داده‌های قبلی خود کاربر ساخته می‌شوند؛ بدون درج خودکار."""
+        values = []
+        if field == "name":
+            values.extend(g.get("name", "") for g in self.data["goods"])
+        for request in self.data["requests"]:
+            if field in ("number", "date", "unit", "person", "subject"):
+                values.append(request.get(field, ""))
+            if field in RequestPage.KEYS:
+                values.extend(item.get(field, "") for item in request.get("items", []))
+        result, seen = [], set()
+        for value in values:
+            value = str(value or "").strip()
+            key = value.casefold()
+            if value and key not in seen:
+                seen.add(key)
+                result.append(value)
+        return result
 
 
 # ───────────────────────── اجزای مشترک ─────────────────────────
@@ -410,7 +429,7 @@ class RequestPage(Page):
         grid.setSpacing(10)
         self.inputs = {}
         for index, (key, caption, _) in enumerate(self.FIELDS):
-            edit = QLineEdit()
+            edit = SuggestEdit(lambda field=key: self.store.suggestions(field))
             edit.setPlaceholderText("اختیاری" if key in ("number", "date") else "")
             edit.textChanged.connect(self.mark_dirty)
             self.inputs[key] = edit
@@ -434,7 +453,8 @@ class RequestPage(Page):
         header.setSectionResizeMode(0, QHeaderView.Fixed)
         self.table.setColumnWidth(0, 60)
         self.table.setMinimumHeight(360)
-        self.table.setItemDelegateForColumn(1, SuggestDelegate(self.store.goods_names, self.table))
+        self.table.setItemDelegateForColumn(1, SuggestDelegate(lambda: self.store.suggestions("name"), self.table))
+        self.table.setItemDelegateForColumn(5, SuggestDelegate(lambda: self.store.suggestions("note"), self.table))
         self.table.itemChanged.connect(self.item_changed)
         box.addWidget(self.table)
         self.total = QLabel()
@@ -1080,21 +1100,23 @@ class MainWindow(QMainWindow):
         self.signers = SignersPage(self)
         self.printing = PrintPage(self)
         self.settings = SettingsPage(self)
+        # صفحات داشبورد و بانک کالا فعلاً در رابط کاربری پنهان هستند؛
+        # داده‌های قبلی آن‌ها برای پیشنهادهای هوشمند داخلی حفظ می‌شوند.
+        for page in (self.dashboard, self.request, self.history, self.catalog,
+                     self.signers, self.printing, self.settings):
+            self.stack.addWidget(page)
         entries = [
-            ("داشبورد", self.dashboard, QStyle.SP_ComputerIcon),
-            ("ثبت درخواست", self.request, QStyle.SP_FileIcon),
-            ("سوابق درخواست‌ها", self.history, QStyle.SP_FileDialogDetailedView),
-            ("بانک کالاها", self.catalog, QStyle.SP_DirIcon),
-            ("امضاکنندگان", self.signers, QStyle.SP_DialogApplyButton),
-            ("چاپ و PDF", self.printing, QStyle.SP_DialogSaveButton),
-            ("تنظیمات", self.settings, QStyle.SP_FileDialogContentsView),
+            (1, "ثبت درخواست", QStyle.SP_FileIcon),
+            (2, "سوابق درخواست‌ها", QStyle.SP_FileDialogDetailedView),
+            (4, "امضاکنندگان", QStyle.SP_DialogApplyButton),
+            (5, "چاپ و PDF", QStyle.SP_DialogSaveButton),
+            (6, "تنظیمات", QStyle.SP_FileDialogContentsView),
         ]
         self.nav = QButtonGroup(self)
-        for index, (caption, page, icon) in enumerate(entries):
-            self.stack.addWidget(page)
-            btn = button(caption, lambda i=index: self.go(i), "nav", icon)
+        for page_index, caption, icon in entries:
+            btn = button(caption, lambda i=page_index: self.go(i), "nav", icon)
             btn.setCheckable(True)
-            self.nav.addButton(btn, index)
+            self.nav.addButton(btn, page_index)
             menu.addWidget(btn)
         menu.addStretch()
 
@@ -1105,7 +1127,7 @@ class MainWindow(QMainWindow):
         self.toast_timer.setSingleShot(True)
         self.toast_timer.timeout.connect(self.toast_label.hide)
         self.animation = None
-        self.go(0)
+        self.go(1)
 
     def apply_style(self):
         settings = self.store.data["settings"]
