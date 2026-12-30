@@ -730,25 +730,6 @@ class CatalogPage(GridEditorPage):
             self.app.toast("بانک کالا ذخیره شد")
 
 
-class SignersPage(GridEditorPage):
-    KEYS, HEADERS = ["first", "last", "role"], ["نام", "نام خانوادگی", "سمت"]
-
-    def __init__(self, app):
-        super().__init__(app, "مدیریت امضاکنندگان", "هفت امضاکننده؛ برای ویرایش روی خانه دوبار کلیک کنید")
-        self.box.addLayout(row(button("ذخیره امضاکنندگان", self.save, "primary")))
-        self.fill(self.store.data["signers"])
-
-    def refresh(self):
-        if not self.dirty:
-            self.fill(self.store.data["signers"])
-
-    def save(self):
-        records = self.read()[:SIGNER_COUNT]
-        records += [{"first": "", "last": "", "role": ""} for _ in range(SIGNER_COUNT-len(records))]
-        self.store.data["signers"] = records
-        if self.store.save():
-            self.dirty = False
-            self.app.toast("امضاکنندگان ذخیره شدند")
 
 
 
@@ -793,12 +774,6 @@ class ExcelTemplateEngine:
                 ws.cell(row, col, f"<{key}{row-7}>")
             ws.row_dimensions[row].height = 28
         ws.merge_cells("A18:F18"); ws["A18"] = "جمع برآورد: <جمع>"
-        for row, start in ((20, 1), (21, 3), (22, 5)):
-            for offset in range(2):
-                idx = start + offset
-                ws.cell(row, offset * 2 + 1, f"<سمت{idx}>")
-                ws.cell(row, offset * 2 + 2, f"<امضاکننده{idx}>")
-        ws["A23"], ws["B23"] = "<سمت۷>", "<امضاکننده۷>"
         thin = Side(style="thin", color="333333")
         for row in ws.iter_rows(min_row=2, max_row=22, min_col=1, max_col=6):
             for cell in row:
@@ -815,7 +790,7 @@ class ExcelTemplateEngine:
         wb.save(path)
 
     @classmethod
-    def build(cls, template_path, record, copy_names, output_path, signers, paper_size="A4"):
+    def build(cls, template_path, record, copy_names, output_path, paper_size="A4"):
         openpyxl = cls.require_openpyxl()
         wb = openpyxl.load_workbook(template_path)
         base = wb.active
@@ -826,7 +801,6 @@ class ExcelTemplateEngine:
         first = True
         items = record.get("items", [])
         pages = max(1, (len(items) + ITEMS_PER_PAGE - 1) // ITEMS_PER_PAGE)
-        snapshot = record.get("signers_snapshot") or signers
         for copy_name in copy_names:
             for page in range(pages):
                 ws = base if first else wb.copy_worksheet(source)
@@ -842,9 +816,6 @@ class ExcelTemplateEngine:
                     "<صفحه>": fa(page + 1), "<تعدادصفحه>": fa(pages),
                     "<جمع>": money(sum(to_number(i.get("price", "")) or 0 for i in items))
                 }
-                for idx, signer in enumerate(snapshot[:SIGNER_COUNT], 1):
-                    values[f"<سمت{idx}>"] = signer.get("role", "")
-                    values[f"<امضاکننده{idx}>"] = (signer.get("first", "") + " " + signer.get("last", "")).strip()
                 page_items = items[page * ITEMS_PER_PAGE:(page + 1) * ITEMS_PER_PAGE]
                 keys = ("ردیف", "شرح", "مقدار", "تصویبی", "قیمت", "ملاحظات")
                 for idx in range(1, ITEMS_PER_PAGE + 1):
@@ -971,16 +942,6 @@ class FormRenderer:
             total = sum(to_number(i["price"]) or 0 for i in r["items"])
             self.text(painter, QRectF(40, y + 4, 920, 36), "جمع برآورد: " + money(total),
                       19, True, Qt.AlignRight)
-        if page == self.page_count() - 1:
-            for index, s in enumerate(self.signers):
-                line, col = divmod(index, 4)
-                per_line = 4 if line == 0 else SIGNER_COUNT - 4
-                width = 920 / per_line
-                rect = QRectF(960 - (col + 1) * width, 1090 + line * 140, width, 140)
-                painter.drawRect(rect)
-                name = f"{s['first']} {s['last']}".strip()
-                self.text(painter, QRectF(rect.x(), rect.y() + 4, width, 34), s["role"], 17, True)
-                self.text(painter, QRectF(rect.x(), rect.y() + 38, width, 34), name, 17)
         for element in self.template_elements:
             if element.get("page", "all") not in ("all", str(page)):
                 continue
@@ -1056,7 +1017,7 @@ class PrintPage(Page):
             button("افزودن نشان سازمانی (عکس)", self.copy_logo_to_clipboard),
             button("حذف انتخاب قالب", self.clear_office_template, "danger")
         ))
-        office_box.addWidget(QLabel("اندازه سلول‌ها، ادغام، رنگ، لوگو و محل فیلدها را در Excel ویرایش کنید. نشانه‌ها را دقیقاً حفظ کنید: <تاریخ>، <شماره>، <واحد>، <درخواست‌کننده>، <موضوع>، <جمع>، <نسخه>، <صفحه>، <تعدادصفحه>، <ردیف1> تا <ردیف10>، <شرح1> تا <شرح10>، <مقدار1> تا <مقدار10>، <تصویبی1> تا <تصویبی10>، <قیمت1> تا <قیمت10>، <ملاحظات1> تا <ملاحظات10>، <سمت1> تا <سمت7>، <امضاکننده1> تا <امضاکننده7>."))
+        office_box.addWidget(QLabel("اندازه سلول‌ها، ادغام، رنگ، لوگو و محل فیلدها را در Excel ویرایش کنید. نشانه‌ها را دقیقاً حفظ کنید: <تاریخ>، <شماره>، <واحد>، <درخواست‌کننده>، <موضوع>، <جمع>، <نسخه>، <صفحه>، <تعدادصفحه>، <ردیف1> تا <ردیف10>، <شرح1> تا <شرح10>، <مقدار1> تا <مقدار10>، <تصویبی1> تا <تصویبی10>، <قیمت1> تا <قیمت10>، <ملاحظات1> تا <ملاحظات10>."))
         self.layout_.addWidget(office_frame)
         self.refresh_template_info()
 
@@ -1196,7 +1157,7 @@ class PrintPage(Page):
             record = self.store.data["requests"][-1]
         if record is not None:
             renderer = FormRenderer(
-                record, self.store.data["signers"], QApplication.font().family(),
+                record, [], QApplication.font().family(),
                 self.store.data["settings"].get("template_elements", [])
             )
             image = QImage(renderer.W, renderer.H, QImage.Format_ARGB32)
@@ -1268,7 +1229,7 @@ class PrintPage(Page):
                        if r["id"] == self.requests.currentData()), None)
         if not record:
             return None, []
-        renderer = FormRenderer(record, self.store.data["signers"], QApplication.font().family(), self.store.data["settings"].get("template_elements", []))
+        renderer = FormRenderer(record, [], QApplication.font().family(), self.store.data["settings"].get("template_elements", []))
         choice = self.copies.currentText()
         names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [choice]
         return renderer, [(n, p) for n in names for p in range(renderer.page_count())]
@@ -1320,7 +1281,7 @@ class PrintPage(Page):
                 raise RuntimeError("مسیر قالب ذخیره نشد.")
             self.refresh_template_info()
         output = os.path.join(tempfile.gettempdir(), "purchase-print-" + uuid.uuid4().hex + ".xlsx")
-        ExcelTemplateEngine.build(template, record, names, output, self.store.data["signers"], self.paper.currentText())
+        ExcelTemplateEngine.build(template, record, names, output, self.paper.currentText())
         return output
 
     def export_pdf(self):
@@ -1419,9 +1380,8 @@ class SettingsPage(Page):
             self.app.request.load(None)
             self.app.dashboard.refresh()
             self.app.history.refresh()
-            self.app.catalog.dirty = self.app.signers.dirty = False
+            self.app.catalog.dirty = False
             self.app.catalog.refresh()
-            self.app.signers.refresh()
             self.app.printing.refresh()
             self.app.apply_style()
             self.app.toast("نسخه پشتیبان بازیابی شد")
@@ -1500,20 +1460,18 @@ class MainWindow(QMainWindow):
         self.request = RequestPage(self)
         self.history = HistoryPage(self)
         self.catalog = CatalogPage(self)
-        self.signers = SignersPage(self)
         self.printing = PrintPage(self)
         self.settings = SettingsPage(self)
         # صفحات داشبورد و بانک کالا فعلاً در رابط کاربری پنهان هستند؛
         # داده‌های قبلی آن‌ها برای پیشنهادهای هوشمند داخلی حفظ می‌شوند.
         for page in (self.dashboard, self.request, self.history, self.catalog,
-                     self.signers, self.printing, self.settings):
+                     self.printing, self.settings):
             self.stack.addWidget(page)
         entries = [
             (1, "ثبت درخواست", QStyle.SP_FileIcon),
             (2, "سوابق درخواست‌ها", QStyle.SP_FileDialogDetailedView),
-            (4, "امضاکنندگان", QStyle.SP_DialogApplyButton),
-            (5, "چاپ و PDF", QStyle.SP_DialogSaveButton),
-            (6, "تنظیمات", QStyle.SP_FileDialogContentsView),
+            (4, "چاپ و PDF", QStyle.SP_DialogSaveButton),
+            (5, "تنظیمات", QStyle.SP_FileDialogContentsView),
         ]
         self.nav = QButtonGroup(self)
         for page_index, caption, icon in entries:
