@@ -815,7 +815,7 @@ class ExcelTemplateEngine:
         wb.save(path)
 
     @classmethod
-    def build(cls, template_path, record, copy_names, output_path, signers):
+    def build(cls, template_path, record, copy_names, output_path, signers, paper_size="A4"):
         openpyxl = cls.require_openpyxl()
         wb = openpyxl.load_workbook(template_path)
         base = wb.active
@@ -859,6 +859,7 @@ class ExcelTemplateEngine:
                 ws.sheet_view.rightToLeft = True
                 ws.sheet_properties.pageSetUpPr.fitToPage = True
                 ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 1
+                ws.page_setup.paperSize = ws.PAPERSIZE_A5 if paper_size == "A5" else ws.PAPERSIZE_A4
                 if not ws.print_area:
                     ws.print_area = ws.calculate_dimension()
         wb.remove(source)
@@ -1052,7 +1053,7 @@ class PrintPage(Page):
             button("افزودن نشان سازمانی (عکس)", self.copy_logo_to_clipboard),
             button("حذف انتخاب قالب", self.clear_office_template, "danger")
         ))
-        office_box.addWidget(QLabel("اندازه سلول‌ها، ادغام، رنگ، لوگو و محل فیلدها را در Excel ویرایش کنید. عبارت‌های داخل <> محل درج خودکار اطلاعات هستند؛ آن‌ها را حذف نکنید."))
+        office_box.addWidget(QLabel("اندازه سلول‌ها، ادغام، رنگ، لوگو و محل فیلدها را در Excel ویرایش کنید. نشانه‌ها را دقیقاً با همین املا نگه دارید: <تاریخ>، <شماره>، <واحد>، <درخواست‌کننده>، <موضوع>، <جمع>، <شرح1> تا <شرح10>، <مقدار1> تا <مقدار10>، <قیمت1> تا <قیمت10>."))
         self.layout_.addWidget(office_frame)
         self.refresh_template_info()
 
@@ -1316,7 +1317,7 @@ class PrintPage(Page):
                 raise RuntimeError("مسیر قالب ذخیره نشد.")
             self.refresh_template_info()
         output = os.path.join(tempfile.gettempdir(), "purchase-print-" + uuid.uuid4().hex + ".xlsx")
-        ExcelTemplateEngine.build(template, record, names, output, self.store.data["signers"])
+        ExcelTemplateEngine.build(template, record, names, output, self.store.data["signers"], self.paper.currentText())
         return output
 
     def export_pdf(self):
