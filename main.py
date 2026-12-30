@@ -912,14 +912,15 @@ class PrintPage(Page):
             base, _ = os.path.splitext(path)
             jobs = [(base + "-hesabdari.pdf", [(n,p) for n,p in pages if n == "حسابداری"]),
                     (base + "-anbar.pdf", [(n,p) for n,p in pages if n == "انبار"])]
+        created = []
         try:
             for target, target_pages in jobs:
+                created.append(target)
                 writer = QPdfWriter(target)
                 writer.setResolution(300)
                 writer.setPageSize(self.page_size())
                 writer.setPageOrientation(QPageLayout.Portrait)
                 writer.setPageMargins(QMarginsF(5, 5, 5, 5), QPageLayout.Millimeter)
-                created.append(target)
                 if not self.draw_job(writer, renderer, target_pages) or not os.path.exists(target) or os.path.getsize(target) == 0:
                     raise OSError("ساخت یکی از فایل‌های PDF ناموفق بود.")
             self.app.toast("PDF با موفقیت ذخیره شد")
@@ -940,6 +941,7 @@ class PrintPage(Page):
         printer = QPrinter(QPrinter.HighResolution)
         printer.setPageSize(self.page_size())
         printer.setPageOrientation(QPageLayout.Portrait)
+        printer.setPageMargins(QMarginsF(5, 5, 5, 5), QPageLayout.Millimeter)
         if QPrintDialog(printer, self).exec() == QDialog.Accepted:
             if self.draw_job(printer, renderer, pages):
                 self.app.toast("به چاپگر ارسال شد")
