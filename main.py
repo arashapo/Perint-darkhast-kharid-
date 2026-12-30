@@ -356,7 +356,8 @@ class Store:
         if any(str(old).casefold() == word.casefold() for old in words):
             return
         words.append(word)
-        self.save()
+        if not self.save():
+            words.remove(word)
 
     def forget_suggestion(self, field, word):
         """واژه را از پیشنهادهای همان فیلد حذف می‌کند."""
@@ -367,7 +368,8 @@ class Store:
         blocked = excluded.setdefault(str(field), [])
         if not any(str(old).casefold() == word.casefold() for old in blocked):
             blocked.append(word)
-            self.save()
+            if not self.save():
+                blocked.remove(word)
 
     def suggestions(self, field):
         """پیشنهادها فقط از واژگان و سوابق مرتبط با همان فیلد ساخته می‌شوند."""
@@ -1402,10 +1404,13 @@ class PrintPage(Page):
             show_error(self, "نشان سازمانی", "ذخیره یا آماده‌سازی تصویر نشان سازمانی انجام نشد.", error)
 
     def clear_office_template(self):
+        old_path = self.store.data["settings"].get("template_path", "")
         self.store.data["settings"]["template_path"] = ""
         if self.store.save():
             self.refresh_template_info()
             self.app.toast("قالب فعال حذف شد")
+        else:
+            self.store.data["settings"]["template_path"] = old_path
 
     def template_data(self):
         result = []
@@ -1504,6 +1509,7 @@ class PrintPage(Page):
     def show_template_help(self):
         dialog = QMessageBox(self)
         dialog.setWindowTitle("راهنمای قالب چاپ")
+        dialog.setTextFormat(Qt.PlainText)
         dialog.setIcon(QMessageBox.Information)
         dialog.setText("راهنمای کوتاه ویرایش قالب در Excel")
         dialog.setInformativeText(
@@ -1680,12 +1686,15 @@ class SettingsPage(Page):
 
     def apply(self):
         settings = self.store.data["settings"]
+        old_settings = copy.deepcopy(settings)
         settings.update({"font": self.font_box.currentFont().family(),
                          "size": self.size.value(),
                          "animations": self.animations.isChecked()})
         if self.store.save():
             self.app.apply_style()
             self.app.toast("تنظیمات ذخیره شد")
+        else:
+            self.store.data["settings"] = old_settings
 
     def backup(self):
         path, _ = QFileDialog.getSaveFileName(self, "ذخیره نسخه پشتیبان", "purchase-backup.json", "JSON (*.json)")
