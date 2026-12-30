@@ -561,7 +561,9 @@ class RequestPage(Page):
             QMessageBox.warning(self, "اقلام", "حداقل یک کالا لازم است و هر ردیف باید شرح داشته باشد.")
             return False
         for item in items:
-            for key in ("qty", "approved", "price"):
+            # مقدار درخواستی متن آزاد است؛ مانند «1 عدد»، «2 بسته» یا «نیم کیلو».
+            # مقدار تصویبی و برآورد قیمت همچنان باید عددی باشند.
+            for key in ("approved", "price"):
                 if item[key] and to_number(item[key]) is None:
                     QMessageBox.warning(self, "مقدار نامعتبر", f"مقدار «{item[key]}» عدد نیست.")
                     return False
