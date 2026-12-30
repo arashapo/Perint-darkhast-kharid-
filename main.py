@@ -329,6 +329,7 @@ class SuggestEdit(QLineEdit):
         key = re.split(r"[\s،؛,.!?؟:]+", text)[-1]
         matches = [w for w in self.words_provider() if key and w.casefold().startswith(key.casefold()) and w.casefold() != key.casefold()]
         self.model.setStringList(matches[:8])
+        self.completer_.setCompletionPrefix(key)
         if matches:
             self.completer_.complete()
         else:
