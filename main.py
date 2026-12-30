@@ -142,7 +142,9 @@ class Store:
         self.data = {"requests": clean_requests, "goods": clean_goods, "signers": clean_signers,
                      "settings": {"font": self._text(settings.get("font","")), "size": size,
                                   "animations": bool(settings.get("animations", True)),
-                                  "template_elements": [e for e in settings.get("template_elements", []) if isinstance(e, dict)][:100]}}
+                                  "template_elements": [e for e in settings.get("template_elements", []) if isinstance(e, dict)][:100],
+                                  "template_path": self._text(settings.get("template_path", "")),
+                                  "logo_path": self._text(settings.get("logo_path", ""))}}
 
     def save(self):
         temp = self.path + ".tmp"
@@ -889,6 +891,23 @@ class PrintPage(Page):
         box.addLayout(row(button("ذخیره PDF", self.export_pdf, "primary", QStyle.SP_DialogSaveButton),
                           button("چاپ", self.print_form)))
         self.layout_.addWidget(frame)
+
+        office_frame, office_box = card("قالب اصلی Word / Excel")
+        self.template_info = QLabel()
+        self.template_info.setWordWrap(True)
+        office_box.addWidget(self.template_info)
+        office_box.addLayout(row(
+            button("انتخاب قالب Word / Excel", self.choose_office_template, "primary"),
+            button("باز کردن قالب برای ویرایش", self.open_office_template)
+        ))
+        office_box.addLayout(row(
+            button("افزودن نشان سازمانی (عکس)", self.copy_logo_to_clipboard),
+            button("حذف انتخاب قالب", self.clear_office_template, "danger")
+        ))
+        office_box.addWidget(QLabel("قالب DOCX یا XLSX را انتخاب کنید. ویرایش و درج عکس در Word یا Excel انجام می‌شود؛ برای درج عکس، دکمه نشان را بزنید و در سند Ctrl+V کنید."))
+        self.layout_.addWidget(office_frame)
+        self.refresh_template_info()
+
         self.preview = QVBoxLayout()
         self.preview.setSpacing(16)
         self.layout_.addLayout(self.preview)
@@ -925,6 +944,82 @@ class PrintPage(Page):
         for spin in (self.x_spin,self.y_spin,self.w_spin,self.h_spin,self.rot_spin):
             spin.valueChanged.connect(self.apply_element)
         self.layout_.addStretch()
+
+    def template_folder(self):
+        folder = os.path.join(os.path.dirname(self.store.path), "templates")
+        os.makedirs(folder, exist_ok=True)
+        return folder
+
+    def refresh_template_info(self):
+        path = self.store.data["settings"].get("template_path", "")
+        if path and os.path.isfile(path):
+            self.template_info.setText("قالب فعال: " + os.path.basename(path))
+        else:
+            self.template_info.setText("قالبی انتخاب نشده است.")
+
+    def choose_office_template(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "انتخاب قالب Word یا Excel", "",
+            "قالب‌های Word و Excel (*.docx *.xlsx)")
+        if not path:
+            return
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".docx", ".xlsx"):
+            QMessageBox.warning(self, "قالب", "فقط فایل DOCX یا XLSX پشتیبانی می‌شود.")
+            return
+        try:
+            target = os.path.join(self.template_folder(), "purchase_template" + ext)
+            if os.path.abspath(path) != os.path.abspath(target):
+                shutil.copy2(path, target)
+            self.store.data["settings"]["template_path"] = target
+            if self.store.save():
+                self.refresh_template_info()
+                self.app.toast("قالب ذخیره شد")
+        except OSError as error:
+            QMessageBox.critical(self, "قالب", f"کپی قالب انجام نشد:\n{error}")
+
+    def open_office_template(self):
+        path = self.store.data["settings"].get("template_path", "")
+        if not path or not os.path.isfile(path):
+            QMessageBox.information(self, "قالب", "ابتدا فایل Word یا Excel را انتخاب کنید.")
+            return
+        try:
+            os.startfile(path)
+        except (OSError, AttributeError) as error:
+            QMessageBox.critical(self, "قالب", f"باز کردن فایل ممکن نشد:\n{error}")
+
+    def copy_logo_to_clipboard(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "انتخاب تصویر نشان سازمانی", "",
+            "تصاویر (*.png *.jpg *.jpeg *.bmp *.gif)")
+        if not path:
+            return
+        image = QImage(path)
+        if image.isNull():
+            QMessageBox.warning(self, "تصویر", "فایل تصویر قابل خواندن نیست.")
+            return
+        try:
+            folder = self.template_folder()
+            ext = os.path.splitext(path)[1].lower() or ".png"
+            target = os.path.join(folder, "organization_logo" + ext)
+            if os.path.abspath(path) != os.path.abspath(target):
+                shutil.copy2(path, target)
+            QApplication.clipboard().setImage(image)
+            self.store.data["settings"]["logo_path"] = target
+            if not self.store.save():
+                return
+            self.open_office_template()
+            QMessageBox.information(
+                self, "نشان سازمانی",
+                "تصویر نشان در حافظه موقت کپی شد. در Word یا Excel روی محل موردنظر کلیک کنید و Ctrl+V بزنید؛ سپس اندازه و جای آن را تنظیم و فایل قالب را ذخیره کنید.")
+        except OSError as error:
+            QMessageBox.critical(self, "نشان سازمانی", f"ذخیره تصویر انجام نشد:\n{error}")
+
+    def clear_office_template(self):
+        self.store.data["settings"]["template_path"] = ""
+        if self.store.save():
+            self.refresh_template_info()
+            self.app.toast("قالب فعال حذف شد")
 
     def template_data(self):
         result = []
@@ -1149,9 +1244,10 @@ class SettingsPage(Page):
         self.layout_.addStretch()
 
     def apply(self):
-        self.store.data["settings"] = {"font": self.font_box.currentFont().family(),
-                                       "size": self.size.value(),
-                                       "animations": self.animations.isChecked()}
+        settings = self.store.data["settings"]
+        settings.update({"font": self.font_box.currentFont().family(),
+                         "size": self.size.value(),
+                         "animations": self.animations.isChecked()})
         if self.store.save():
             self.app.apply_style()
             self.app.toast("تنظیمات ذخیره شد")
