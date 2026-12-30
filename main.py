@@ -1160,7 +1160,6 @@ class PrintPage(Page):
         self.layout_.addWidget(tools_frame)
         tools_frame.setVisible(False)
         self.editor_frame = tools_frame
-        self.layout_.addWidget(button("باز/بستن ویرایشگر قالب", lambda: self.editor_frame.setVisible(not self.editor_frame.isVisible())))
         self.scene.selectionChanged.connect(self.load_selected)
         for spin in (self.x_spin,self.y_spin,self.w_spin,self.h_spin,self.rot_spin):
             spin.valueChanged.connect(self.apply_element)
