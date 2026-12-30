@@ -1077,7 +1077,7 @@ class PrintPage(Page):
                     from docx import Document
                 except ImportError:
                     QMessageBox.warning(self, "نیاز به کتابخانه",
-                        "برای تکمیل قالب Word این دستور را در CMD اجرا کن:\\npython -m pip install python-docx")
+                        "برای تکمیل قالب Word این دستور را در CMD اجرا کن:\npython -m pip install python-docx")
                     return
                 document = Document(source)
                 for paragraph in document.paragraphs:
@@ -1102,7 +1102,7 @@ class PrintPage(Page):
                     from openpyxl import load_workbook
                 except ImportError:
                     QMessageBox.warning(self, "نیاز به کتابخانه",
-                        "برای تکمیل قالب Excel این دستور را در CMD اجرا کن:\\npython -m pip install openpyxl")
+                        "برای تکمیل قالب Excel این دستور را در CMD اجرا کن:\npython -m pip install openpyxl")
                     return
                 workbook = load_workbook(source)
                 for sheet in workbook.worksheets:
@@ -1126,7 +1126,7 @@ class PrintPage(Page):
                 "{{items_table}}  {{total}}\n"
                 "برای امضاکنندگان: {{signer1_name}} و {{signer1_role}} تا شماره ۷.")
         except (OSError, ValueError, KeyError) as error:
-            QMessageBox.critical(self, "ساخت نسخه تکمیل‌شده", f"عملیات انجام نشد:\\n{error}")
+            QMessageBox.critical(self, "ساخت نسخه تکمیل‌شده", f"عملیات انجام نشد:\n{error}")
 
     def template_data(self):
         result = []
