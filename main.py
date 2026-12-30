@@ -880,6 +880,33 @@ class ExcelTemplateEngine:
         wb.save(output_path)
 
     @staticmethod
+    def excel_preview(workbook_path):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+$excel = $null
+$book = $null
+try {
+  $excel = New-Object -ComObject Excel.Application
+  $excel.Visible = $true
+  $excel.DisplayAlerts = $false
+  $book = $excel.Workbooks.Open($env:PRINTER_XLSX)
+  # پنجره پیش‌نمایش واقعی Excel باز می‌ماند تا کاربر آن را ببندد.
+  $book.PrintPreview()
+} finally {
+  if ($book -ne $null) { $book.Close($false) }
+  if ($excel -ne $null) { $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel) }
+}
+"""
+        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+        env = os.environ.copy()
+        env["PRINTER_XLSX"] = workbook_path
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                 "-EncodedCommand", encoded], env=env, capture_output=True,
+                                text=True, timeout=600)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "نمایش پیش‌نمایش Excel ناموفق بود.").strip())
+
+    @staticmethod
     def excel_action(workbook_path, output_pdf=None, printer_name=None):
         script = r"""
 $ErrorActionPreference = 'Stop'
@@ -1374,19 +1401,13 @@ class PrintPage(Page):
             return
         names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [self.copies.currentText()]
         book = None
-        preview_pdf = os.path.join(tempfile.gettempdir(), "purchase-preview-" + uuid.uuid4().hex + ".pdf")
         try:
-            # ابتدا از همان فایل Excel و قالب واقعی، PDF پیش‌نمایش ساخته می‌شود.
+            # پیش‌نمایش واقعی خود Excel، بر اساس همان قالب و تنظیمات چاپ.
             book = self._make_excel_output(names)
-            ExcelTemplateEngine.excel_action(book, preview_pdf)
-            if not os.path.isfile(preview_pdf) or os.path.getsize(preview_pdf) == 0:
-                raise RuntimeError("فایل پیش‌نمایش PDF ساخته نشد.")
-            if not QDesktopServices.openUrl(QUrl.fromLocalFile(preview_pdf)):
-                raise RuntimeError("نمایشگر PDF ویندوز نتوانست فایل پیش‌نمایش را باز کند.")
+            ExcelTemplateEngine.excel_preview(book)
             answer = QMessageBox.question(
                 host, "تأیید چاپ",
-                "پیش‌نمایش درخواست در نمایشگر PDF باز شد.\n"
-                "پس از بررسی سند، برای ادامه و انتخاب چاپگر، «بله» را بزنید.",
+                "پیش‌نمایش Excel بسته شد. آیا می‌خواهید چاپ را ادامه دهید؟",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
             )
             if answer != QMessageBox.Yes:
@@ -1403,13 +1424,10 @@ class PrintPage(Page):
             ExcelTemplateEngine.excel_action(book, printer_name=printer_name)
             self.app.toast(f"درخواست برای چاپگر «{printer_name}» ارسال شد")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            QMessageBox.critical(host, "چاپ و پیش‌نمایش", f"عملیات چاپ انجام نشد:\n{error}\n\nبرای ساخت پیش‌نمایش و چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
+            QMessageBox.critical(host, "پیش‌نمایش و چاپ", f"عملیات چاپ انجام نشد:\\n{error}\\n\\nبرای پیش‌نمایش و چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
         finally:
             if book and os.path.exists(book):
                 try: os.remove(book)
-                except OSError: pass
-            if os.path.exists(preview_pdf):
-                try: os.remove(preview_pdf)
                 except OSError: pass
 
 
