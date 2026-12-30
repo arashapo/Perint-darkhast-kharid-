@@ -101,9 +101,11 @@ class Store:
     def _merge_and_validate(self, loaded):
         requests, goods = loaded.get("requests", []), loaded.get("goods", self.data["goods"])
         signers, settings = loaded.get("signers", self.data["signers"]), loaded.get("settings", {})
-        learned_words = loaded.get("learned_words", [])
-        if not isinstance(learned_words, list):
-            learned_words = []
+        learned_words = loaded.get("learned_words", {})
+        if not isinstance(learned_words, dict):
+            # واژگان نسخه‌های قدیمی مشترک بودند و برای جلوگیری از آلودگی
+            # پیشنهادها بین فیلدها، در دسته‌بندی جدید وارد نمی‌شوند.
+            learned_words = {}
         if not all(isinstance(x, list) for x in (requests, goods, signers)):
             raise ValueError("ساختار فهرست‌ها معتبر نیست.")
         clean_requests = []
@@ -129,13 +131,18 @@ class Store:
         if not isinstance(settings, dict): settings = {}
         try: size = max(8, min(16, int(settings.get("size", 10))))
         except (TypeError, ValueError): size = 10
-        clean_words, seen_words = [], set()
-        for word in learned_words:
-            word = self._text(word).strip()
-            key = word.casefold()
-            if word and key not in seen_words:
-                seen_words.add(key)
-                clean_words.append(word)
+        clean_words = {}
+        for field, field_words in learned_words.items():
+            if not isinstance(field_words, list):
+                continue
+            clean_list, seen_words = [], set()
+            for word in field_words:
+                word = self._text(word).strip()
+                key = word.casefold()
+                if word and key not in seen_words:
+                    seen_words.add(key)
+                    clean_list.append(word)
+            clean_words[str(field)] = clean_list
         self.data = {"requests": clean_requests, "goods": clean_goods, "signers": clean_signers,
                      "learned_words": clean_words,
                      "settings": {"font": self._text(settings.get("font","")), "size": size,
@@ -186,20 +193,22 @@ class Store:
     def goods_names(self):
         return self.suggestions("name")
 
-    def remember_word(self, word):
-        """ذخیره فوری واژه‌های کامل‌شده توسط کاربر در واژگان شخصی برنامه."""
+    def remember_word(self, field, word):
+        """ذخیره واژه در فهرست مستقل همان فیلد."""
         word = str(word or "").strip(" \t\r\n،؛,.!?؟:()[]{}\"'")
         if not word or len(word) < 2:
             return
-        words = self.data.setdefault("learned_words", [])
+        learned = self.data.setdefault("learned_words", {})
+        words = learned.setdefault(str(field), [])
         if any(str(old).casefold() == word.casefold() for old in words):
             return
         words.append(word)
         self.save()
 
     def suggestions(self, field):
-        """پیشنهادها از واژگان شخصی و اطلاعات قبلی کاربر ساخته می‌شوند."""
-        values = list(self.data.get("learned_words", []))
+        """پیشنهادها فقط از واژگان و سوابق مرتبط با همان فیلد ساخته می‌شوند."""
+        learned = self.data.get("learned_words", {})
+        values = list(learned.get(field, [])) if isinstance(learned, dict) else []
         if field == "name":
             values.extend(g.get("name", "") for g in self.data["goods"])
         for request in self.data["requests"]:
@@ -435,7 +444,7 @@ class RequestPage(Page):
         self.inputs = {}
         for index, (key, caption, _) in enumerate(self.FIELDS):
             edit = SuggestEdit(lambda field=key: self.store.suggestions(field),
-                                self.store.remember_word)
+                                lambda word, field=key: self.store.remember_word(field, word))
             edit.setPlaceholderText("اختیاری" if key in ("number", "date") else "")
             edit.textChanged.connect(self.mark_dirty)
             self.inputs[key] = edit
@@ -474,9 +483,11 @@ class RequestPage(Page):
         self.table.setSelectionBehavior(QAbstractItemView.SelectItems)
         self.table.setMinimumHeight(360)
         self.table.setItemDelegateForColumn(1, SuggestDelegate(
-            lambda: self.store.suggestions("name"), self.store.remember_word, self.table))
+            lambda: self.store.suggestions("name"),
+            lambda word: self.store.remember_word("name", word), self.table))
         self.table.setItemDelegateForColumn(5, SuggestDelegate(
-            lambda: self.store.suggestions("note"), self.store.remember_word, self.table))
+            lambda: self.store.suggestions("note"),
+            lambda word: self.store.remember_word("note", word), self.table))
         self.table.itemChanged.connect(self.item_changed)
         box.addWidget(self.table)
         self.total = QLabel()
