@@ -898,8 +898,7 @@ class PrintPage(Page):
         office_box.addWidget(self.template_info)
         office_box.addLayout(row(
             button("انتخاب قالب Word / Excel", self.choose_office_template, "primary"),
-            button("باز کردن قالب برای ویرایش", self.open_office_template),
-            button("تکمیل با اطلاعات درخواست", self.generate_completed_template, "primary")
+            button("باز کردن قالب برای ویرایش", self.open_office_template)
         ))
         office_box.addLayout(row(
             button("افزودن نشان سازمانی (عکس)", self.copy_logo_to_clipboard),
@@ -1021,112 +1020,6 @@ class PrintPage(Page):
         if self.store.save():
             self.refresh_template_info()
             self.app.toast("قالب فعال حذف شد")
-
-    def selected_request(self):
-        return next((r for r in self.store.data["requests"]
-                     if r["id"] == self.requests.currentData()), None)
-
-    @staticmethod
-    def replace_docx_paragraph(paragraph, mapping):
-        # جایگزینی حتی وقتی Word یک عبارت را بین چند Run تقسیم کرده باشد.
-        if not paragraph.runs:
-            return
-        original = "".join(run.text for run in paragraph.runs)
-        updated = original
-        for key, value in mapping.items():
-            updated = updated.replace("{{" + key + "}}", str(value))
-        if updated != original:
-            paragraph.runs[0].text = updated
-            for run in paragraph.runs[1:]:
-                run.text = ""
-
-    def generate_completed_template(self):
-        source = self.store.data["settings"].get("template_path", "")
-        record = self.selected_request()
-        if not record:
-            QMessageBox.information(self, "قالب", "ابتدا یک درخواست را انتخاب کنید.")
-            return
-        if not source or not os.path.isfile(source):
-            QMessageBox.information(self, "قالب", "ابتدا قالب Word یا Excel را انتخاب کنید.")
-            return
-
-        items_text = "\n".join(
-            f"{fa(i + 1)}. {item.get('name','')} | مقدار: {fa(item.get('qty',''))} | "
-            f"تصویبی: {fa(item.get('approved',''))} | قیمت: {fa(item.get('price',''))} | "
-            f"توضیحات: {item.get('note','')}"
-            for i, item in enumerate(record.get("items", []))
-        )
-        signers = record.get("signers_snapshot", self.store.data["signers"])
-        mapping = {
-            "number": fa(record.get("number", "")), "date": fa(record.get("date", "")),
-            "unit": record.get("unit", ""), "person": record.get("person", ""),
-            "subject": record.get("subject", ""), "items_table": items_text,
-            "copy_name": "حسابداری", "page_no": "۱", "page_count": "۱",
-            "total": money(sum(to_number(i.get("price", "")) or 0 for i in record.get("items", []))),
-        }
-        for index, signer in enumerate(signers[:SIGNER_COUNT], 1):
-            mapping[f"signer{index}_role"] = signer.get("role", "")
-            mapping[f"signer{index}_name"] = (signer.get("first", "") + " " + signer.get("last", "")).strip()
-
-        ext = os.path.splitext(source)[1].lower()
-        output = os.path.join(self.template_folder(),
-                              f"request_{record.get('number') or record['id']}{ext}")
-        try:
-            if ext == ".docx":
-                try:
-                    from docx import Document
-                except ImportError:
-                    QMessageBox.warning(self, "نیاز به کتابخانه",
-                        "برای تکمیل قالب Word این دستور را در CMD اجرا کن:\npython -m pip install python-docx")
-                    return
-                document = Document(source)
-                for paragraph in document.paragraphs:
-                    self.replace_docx_paragraph(paragraph, mapping)
-                for table in document.tables:
-                    for row in table.rows:
-                        for cell in row.cells:
-                            for paragraph in cell.paragraphs:
-                                self.replace_docx_paragraph(paragraph, mapping)
-                for section in document.sections:
-                    for part in (section.header, section.footer):
-                        for paragraph in part.paragraphs:
-                            self.replace_docx_paragraph(paragraph, mapping)
-                        for table in part.tables:
-                            for row in table.rows:
-                                for cell in row.cells:
-                                    for paragraph in cell.paragraphs:
-                                        self.replace_docx_paragraph(paragraph, mapping)
-                document.save(output)
-            elif ext == ".xlsx":
-                try:
-                    from openpyxl import load_workbook
-                except ImportError:
-                    QMessageBox.warning(self, "نیاز به کتابخانه",
-                        "برای تکمیل قالب Excel این دستور را در CMD اجرا کن:\npython -m pip install openpyxl")
-                    return
-                workbook = load_workbook(source)
-                for sheet in workbook.worksheets:
-                    for row in sheet.iter_rows():
-                        for cell in row:
-                            if isinstance(cell.value, str):
-                                value = cell.value
-                                for key, replacement in mapping.items():
-                                    value = value.replace("{{" + key + "}}", str(replacement))
-                                cell.value = value
-                workbook.save(output)
-            else:
-                QMessageBox.warning(self, "قالب", "نوع فایل پشتیبانی نمی‌شود.")
-                return
-            os.startfile(output)
-            QMessageBox.information(
-                self, "نسخه تکمیل‌شده",
-                "اطلاعات درخواست در نسخه‌ای جداگانه از قالب قرار گرفت. فایل اصلی قالب دست‌نخورده باقی مانده است.\n\n"
-                "در سند، جای‌نگهدارها را به این شکل بنویس:\n"
-                "{{number}}  {{date}}  {{unit}}  {{person}}  {{subject}}\n"
-                "{{items_table}}  {{total}}\n"
-                "برای امضاکنندگان: {{signer1_name}} و {{signer1_role}} تا شماره ۷.")
-        except (OSError, ValueError, KeyError) as error:
-            QMessageBox.critical(self, "ساخت نسخه تکمیل‌شده", f"عملیات انجام نشد:\n{error}")
 
     def template_data(self):
         result = []
