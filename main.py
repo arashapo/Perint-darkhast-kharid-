@@ -1125,7 +1125,7 @@ class PrintPage(Page):
             button("افزودن نشان سازمانی (عکس)", self.copy_logo_to_clipboard),
             button("حذف انتخاب قالب", self.clear_office_template, "danger")
         ))
-        office_box.addWidget(QLabel("اندازه سلول‌ها، ادغام، رنگ، لوگو و محل فیلدها را در Excel ویرایش کنید. نشانه‌ها را دقیقاً حفظ کنید: <تاریخ>، <شماره>، <واحد>، <درخواست‌کننده>، <موضوع>، <جمع>، <نسخه>، <صفحه>، <تعدادصفحه>، <ردیف1> تا <ردیف10>، <شرح1> تا <شرح10>، <مقدار1> تا <مقدار10>، <تصویبی1> تا <تصویبی10>، <قیمت1> تا <قیمت10>، <ملاحظات1> تا <ملاحظات10>."))
+        office_box.addWidget(button("راهنمای ویرایش قالب چاپ", self.show_template_help))
         self.layout_.addWidget(office_frame)
         self.refresh_template_info()
 
@@ -1340,6 +1340,35 @@ class PrintPage(Page):
         choice = self.copies.currentText()
         names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [choice]
         return renderer, [(n, p) for n in names for p in range(renderer.page_count())]
+
+    def show_template_help(self):
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("راهنمای قالب چاپ")
+        dialog.setIcon(QMessageBox.Information)
+        dialog.setText("راهنمای کوتاه ویرایش قالب در Excel")
+        dialog.setInformativeText(
+            "برای تغییر ظاهر برگه، فایل قالب را در Excel باز کنید. "
+            "می‌توانید اندازه سلول‌ها و ستون‌ها، ادغام خانه‌ها، رنگ و قلم، "
+            "کادرها و محل قرارگیری فیلدها را تغییر دهید. "
+            "برای افزودن لوگو، از دکمه «افزودن نشان سازمانی (عکس)» استفاده کنید؛ "
+            "سپس تصویر کپی‌شده را در Excel با Ctrl+V درج و فایل قالب را ذخیره کنید. "
+            "خروجی چاپ و PDF از همین قالب ذخیره‌شده ساخته می‌شود."
+        )
+        dialog.setDetailedText(
+            "مهم: نشانه‌های داخل قالب را دقیقاً حفظ کنید؛ نام و املای آن‌ها را تغییر ندهید.\\n\\n"
+            "<تاریخ>، <شماره>، <واحد>، <درخواست‌کننده>، <موضوع>، <جمع>، "
+            "<نسخه>، <صفحه>، <تعدادصفحه>\\n"
+            "<ردیف1> تا <ردیف10>\\n"
+            "<شرح1> تا <شرح10>\\n"
+            "<مقدار1> تا <مقدار10>\\n"
+            "<تصویبی1> تا <تصویبی10>\\n"
+            "<قیمت1> تا <قیمت10>\\n"
+            "<ملاحظات1> تا <ملاحظات10>"
+        )
+        dialog.setStandardButtons(QMessageBox.Ok)
+        dialog.setDefaultButton(QMessageBox.Ok)
+        dialog.setMinimumWidth(520)
+        dialog.exec()
 
     def render_preview(self):
         while self.preview.count():
