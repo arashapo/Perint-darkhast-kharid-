@@ -794,15 +794,16 @@ class FormRenderer:
             total = sum(to_number(i["price"]) or 0 for i in r["items"])
             self.text(painter, QRectF(40, y + 4, 920, 36), "جمع برآورد: " + money(total),
                       19, True, Qt.AlignRight)
-        for index, s in enumerate(self.signers):
-            line, col = divmod(index, 4)
-            per_line = 4 if line == 0 else SIGNER_COUNT - 4
-            width = 920 / per_line
-            rect = QRectF(960 - (col + 1) * width, 1090 + line * 140, width, 140)
-            painter.drawRect(rect)
-            name = f"{s['first']} {s['last']}".strip()
-            self.text(painter, QRectF(rect.x(), rect.y() + 4, width, 34), s["role"], 17, True)
-            self.text(painter, QRectF(rect.x(), rect.y() + 38, width, 34), name, 17)
+        if page == self.page_count() - 1:
+            for index, s in enumerate(self.signers):
+                line, col = divmod(index, 4)
+                per_line = 4 if line == 0 else SIGNER_COUNT - 4
+                width = 920 / per_line
+                rect = QRectF(960 - (col + 1) * width, 1090 + line * 140, width, 140)
+                painter.drawRect(rect)
+                name = f"{s['first']} {s['last']}".strip()
+                self.text(painter, QRectF(rect.x(), rect.y() + 4, width, 34), s["role"], 17, True)
+                self.text(painter, QRectF(rect.x(), rect.y() + 38, width, 34), name, 17)
 
 
 class PrintPage(Page):
@@ -918,10 +919,17 @@ class PrintPage(Page):
                 writer.setPageSize(self.page_size())
                 writer.setPageOrientation(QPageLayout.Portrait)
                 writer.setPageMargins(QMarginsF(5, 5, 5, 5), QPageLayout.Millimeter)
+                created.append(target)
                 if not self.draw_job(writer, renderer, target_pages) or not os.path.exists(target) or os.path.getsize(target) == 0:
                     raise OSError("ساخت یکی از فایل‌های PDF ناموفق بود.")
             self.app.toast("PDF با موفقیت ذخیره شد")
         except OSError as error:
+            for target in created:
+                try:
+                    if os.path.exists(target):
+                        os.remove(target)
+                except OSError:
+                    pass
             QMessageBox.critical(self, "PDF", f"ذخیره PDF کامل نشد:\n{error}")
 
     def print_form(self):
@@ -945,7 +953,8 @@ class SettingsPage(Page):
         settings = self.store.data["settings"]
         frame, box = card("قلم و جلوه‌ها")
         self.font_box = QFontComboBox()
-        self.font_box.setCurrentFont(QFont(QApplication.font().family()))
+        saved_font = settings.get("font") or QApplication.font().family()
+        self.font_box.setCurrentFont(QFont(saved_font))
         self.size = QSpinBox()
         self.size.setRange(8, 16)
         self.size.setValue(settings["size"])
