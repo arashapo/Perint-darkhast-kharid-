@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog,
     QFileDialog, QFontComboBox, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QMenu,
     QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem,
     QVBoxLayout, QWidget, QTextEdit)
 
@@ -131,6 +131,14 @@ class Store:
         if not isinstance(settings, dict): settings = {}
         try: size = max(8, min(16, int(settings.get("size", 10))))
         except (TypeError, ValueError): size = 10
+        excluded_words = loaded.get("excluded_words", {})
+        if not isinstance(excluded_words, dict):
+            excluded_words = {}
+        clean_excluded = {}
+        for field, field_words in excluded_words.items():
+            if isinstance(field_words, list):
+                clean_excluded[str(field)] = list(dict.fromkeys(
+                    self._text(word).strip() for word in field_words if self._text(word).strip()))
         clean_words = {}
         for field, field_words in learned_words.items():
             if not isinstance(field_words, list):
@@ -144,7 +152,7 @@ class Store:
                     clean_list.append(word)
             clean_words[str(field)] = clean_list
         self.data = {"requests": clean_requests, "goods": clean_goods, "signers": clean_signers,
-                     "learned_words": clean_words,
+                     "learned_words": clean_words, "excluded_words": clean_excluded,
                      "settings": {"font": self._text(settings.get("font","")), "size": size,
                                   "animations": bool(settings.get("animations", True)),
                                   "template_elements": [e for e in settings.get("template_elements", []) if isinstance(e, dict)][:100],
@@ -205,6 +213,17 @@ class Store:
         words.append(word)
         self.save()
 
+    def forget_suggestion(self, field, word):
+        """واژه را از پیشنهادهای همان فیلد حذف می‌کند."""
+        word = str(word or "").strip()
+        if not word:
+            return
+        excluded = self.data.setdefault("excluded_words", {})
+        blocked = excluded.setdefault(str(field), [])
+        if not any(str(old).casefold() == word.casefold() for old in blocked):
+            blocked.append(word)
+            self.save()
+
     def suggestions(self, field):
         """پیشنهادها فقط از واژگان و سوابق مرتبط با همان فیلد ساخته می‌شوند."""
         learned = self.data.get("learned_words", {})
@@ -216,11 +235,13 @@ class Store:
                 values.append(request.get(field, ""))
             if field in RequestPage.KEYS:
                 values.extend(item.get(field, "") for item in request.get("items", []))
+        blocked = {str(word).casefold() for word in
+                   self.data.get("excluded_words", {}).get(field, [])}
         result, seen = [], set()
         for value in values:
             value = str(value or "").strip()
             key = value.casefold()
-            if value and key not in seen:
+            if value and key not in seen and key not in blocked:
                 seen.add(key)
                 result.append(value)
         return result
@@ -305,15 +326,19 @@ def confirm(parent, message):
 class SuggestEdit(QLineEdit):
     """پیشنهاد واژه از حافظه شخصی؛ درج فقط با انتخاب صریح کاربر."""
 
-    def __init__(self, words_provider, remember_word=None, parent=None):
+    def __init__(self, words_provider, remember_word=None, remove_word=None, parent=None):
         super().__init__(parent)
         self.words_provider = words_provider
         self.remember_word = remember_word
+        self.remove_word = remove_word
         self.model = QStringListModel(self)
         self.completer_ = QCompleter(self.model, self)
         self.completer_.setWidget(self)
         self.completer_.setCompletionMode(QCompleter.PopupCompletion)
         self.completer_.setCaseSensitivity(Qt.CaseInsensitive)
+        popup = self.completer_.popup()
+        popup.setContextMenuPolicy(Qt.CustomContextMenu)
+        popup.customContextMenuRequested.connect(self.show_suggestion_menu)
         self.completer_.activated[str].connect(self.setText)
         self.textEdited.connect(self.show_suggestions)
         self.textEdited.connect(self.remember_completed_words)
@@ -334,6 +359,20 @@ class SuggestEdit(QLineEdit):
             if parts and parts[-1]:
                 self.remember_word(parts[-1])
 
+    def show_suggestion_menu(self, position):
+        popup = self.completer_.popup()
+        index = popup.indexAt(position)
+        if not index.isValid() or not self.remove_word:
+            return
+        word = str(index.data() or "").strip()
+        if not word:
+            return
+        menu = QMenu(popup)
+        action = menu.addAction("حذف این واژه از حافظه پیشنهادها")
+        if menu.exec(popup.mapToGlobal(position)) is action:
+            self.remove_word(word)
+            self.show_suggestions(self.text())
+
     def show_suggestions(self, text):
         key = re.split(r"[\s،؛,.!?؟:]+", text)[-1]
         matches = [w for w in self.words_provider() if key and w.casefold().startswith(key.casefold()) and w.casefold() != key.casefold()]
@@ -346,13 +385,14 @@ class SuggestEdit(QLineEdit):
 
 
 class SuggestDelegate(QStyledItemDelegate):
-    def __init__(self, words_provider, remember_word, parent=None):
+    def __init__(self, words_provider, remember_word, remove_word, parent=None):
         super().__init__(parent)
         self.words_provider = words_provider
         self.remember_word = remember_word
+        self.remove_word = remove_word
 
     def createEditor(self, parent, option, index):
-        return SuggestEdit(self.words_provider, self.remember_word, parent)
+        return SuggestEdit(self.words_provider, self.remember_word, self.remove_word, parent)
 
 
 class Page(QScrollArea):
@@ -444,7 +484,8 @@ class RequestPage(Page):
         self.inputs = {}
         for index, (key, caption, _) in enumerate(self.FIELDS):
             edit = SuggestEdit(lambda field=key: self.store.suggestions(field),
-                                lambda word, field=key: self.store.remember_word(field, word))
+                                lambda word, field=key: self.store.remember_word(field, word),
+                                lambda word, field=key: self.store.forget_suggestion(field, word))
             edit.setPlaceholderText("اختیاری" if key in ("number", "date") else "")
             edit.textChanged.connect(self.mark_dirty)
             self.inputs[key] = edit
@@ -484,10 +525,12 @@ class RequestPage(Page):
         self.table.setMinimumHeight(360)
         self.table.setItemDelegateForColumn(1, SuggestDelegate(
             lambda: self.store.suggestions("name"),
-            lambda word: self.store.remember_word("name", word), self.table))
+            lambda word: self.store.remember_word("name", word),
+            lambda word: self.store.forget_suggestion("name", word), self.table))
         self.table.setItemDelegateForColumn(5, SuggestDelegate(
             lambda: self.store.suggestions("note"),
-            lambda word: self.store.remember_word("note", word), self.table))
+            lambda word: self.store.remember_word("note", word),
+            lambda word: self.store.forget_suggestion("note", word), self.table))
         self.table.itemChanged.connect(self.item_changed)
         box.addWidget(self.table)
         self.total = QLabel()
