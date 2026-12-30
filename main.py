@@ -822,7 +822,7 @@ class ExcelTemplateEngine:
         source = wb.copy_worksheet(base)
         for sheet in list(wb.worksheets):
             if sheet is not base and sheet is not source:
-                wb.remove(sheet)
+                sheet.sheet_state = "hidden"
         first = True
         items = record.get("items", [])
         pages = max(1, (len(items) + ITEMS_PER_PAGE - 1) // ITEMS_PER_PAGE)
@@ -830,6 +830,9 @@ class ExcelTemplateEngine:
         for copy_name in copy_names:
             for page in range(pages):
                 ws = base if first else wb.copy_worksheet(source)
+                if not first:
+                    for image in getattr(source, "_images", []):
+                        ws.add_image(copy.deepcopy(image))
                 first = False
                 ws.title = (("حسابداری" if copy_name == "حسابداری" else "انبار") + f"-{page+1}")[:31]
                 values = {
