@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """نرم‌افزار مدیریت درخواست خرید — PySide6 — اجرا: python main.py"""
 import copy
+import base64
+import subprocess
+import tempfile
 import datetime
 import html
 import json
@@ -746,6 +749,148 @@ class SignersPage(GridEditorPage):
         if self.store.save():
             self.dirty = False
             self.app.toast("امضاکنندگان ذخیره شدند")
+
+
+
+
+class ExcelTemplateEngine:
+    """قالب Excel منبع اصلی چیدمان چاپ است."""
+    @staticmethod
+    def require_openpyxl():
+        try:
+            import openpyxl
+            return openpyxl
+        except ImportError as error:
+            raise RuntimeError("کتابخانه openpyxl نصب نیست. در CMD اجرا کنید: pip install openpyxl") from error
+
+    @classmethod
+    def create_default(cls, path):
+        openpyxl = cls.require_openpyxl()
+        from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
+        from openpyxl.utils import get_column_letter
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "قالب چاپ"
+        ws.sheet_view.rightToLeft = True
+        for col, width in enumerate([12, 34, 16, 16, 20, 28], 1):
+            ws.column_dimensions[get_column_letter(col)].width = width
+        ws.merge_cells("A1:F1")
+        ws["A1"] = "فرم درخواست خرید"
+        ws["A1"].font = Font(name="Tahoma", size=18, bold=True)
+        ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[1].height = 34
+        ws["A2"], ws["D2"] = "نسخه <نسخه>", "صفحه <صفحه> از <تعدادصفحه>"
+        ws.merge_cells("A3:C3"); ws.merge_cells("D3:F3")
+        ws["A3"], ws["D3"] = "شماره: <شماره>", "تاریخ: <تاریخ>"
+        ws.merge_cells("A4:C4"); ws.merge_cells("D4:F4")
+        ws["A4"], ws["D4"] = "واحد: <واحد>", "درخواست‌کننده: <درخواست‌کننده>"
+        ws.merge_cells("A5:F5"); ws["A5"] = "موضوع: <موضوع>"
+        for col, value in enumerate(["ردیف", "شرح کالا", "مقدار درخواستی", "مقدار تصویبی", "برآورد قیمت", "ملاحظات"], 1):
+            ws.cell(7, col, value)
+        keys = ["ردیف", "شرح", "مقدار", "تصویبی", "قیمت", "ملاحظات"]
+        for row in range(8, 18):
+            for col, key in enumerate(keys, 1):
+                ws.cell(row, col, f"<{key}{row-7}>")
+            ws.row_dimensions[row].height = 28
+        ws.merge_cells("A18:F18"); ws["A18"] = "جمع برآورد: <جمع>"
+        for row, start in ((20, 1), (21, 3), (22, 5)):
+            for offset in range(2):
+                idx = start + offset
+                ws.cell(row, offset * 2 + 1, f"<سمت{idx}>")
+                ws.cell(row, offset * 2 + 2, f"<امضاکننده{idx}>")
+        thin = Side(style="thin", color="333333")
+        for row in ws.iter_rows(min_row=2, max_row=22, min_col=1, max_col=6):
+            for cell in row:
+                cell.font = Font(name="Tahoma", size=10, bold=cell.row == 7)
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                if 7 <= cell.row <= 17:
+                    cell.border = Border(left=thin, right=thin, top=thin, bottom=thin)
+                if cell.row == 7:
+                    cell.fill = PatternFill("solid", fgColor="DCEAF5")
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 1
+        ws.page_setup.orientation = "portrait"; ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.print_area = "A1:F22"
+        wb.save(path)
+
+    @classmethod
+    def build(cls, template_path, record, copy_names, output_path, signers):
+        openpyxl = cls.require_openpyxl()
+        wb = openpyxl.load_workbook(template_path)
+        base = wb.active
+        for sheet in list(wb.worksheets):
+            if sheet is not base:
+                wb.remove(sheet)
+        first = True
+        items = record.get("items", [])
+        pages = max(1, (len(items) + ITEMS_PER_PAGE - 1) // ITEMS_PER_PAGE)
+        snapshot = record.get("signers_snapshot") or signers
+        for copy_name in copy_names:
+            for page in range(pages):
+                ws = base if first else wb.copy_worksheet(base)
+                first = False
+                ws.title = (("حسابداری" if copy_name == "حسابداری" else "انبار") + f"-{page+1}")[:31]
+                values = {
+                    "<شماره>": fa(record.get("number", "")), "<تاریخ>": fa(record.get("date", "")),
+                    "<واحد>": record.get("unit", ""), "<درخواست‌کننده>": record.get("person", ""),
+                    "<موضوع>": record.get("subject", ""), "<نسخه>": copy_name,
+                    "<صفحه>": fa(page + 1), "<تعدادصفحه>": fa(pages),
+                    "<جمع>": money(sum(to_number(i.get("price", "")) or 0 for i in items))
+                }
+                for idx, signer in enumerate(snapshot[:SIGNER_COUNT], 1):
+                    values[f"<سمت{idx}>"] = signer.get("role", "")
+                    values[f"<امضاکننده{idx}>"] = (signer.get("first", "") + " " + signer.get("last", "")).strip()
+                page_items = items[page * ITEMS_PER_PAGE:(page + 1) * ITEMS_PER_PAGE]
+                keys = ("ردیف", "شرح", "مقدار", "تصویبی", "قیمت", "ملاحظات")
+                for idx in range(1, ITEMS_PER_PAGE + 1):
+                    item = page_items[idx - 1] if idx <= len(page_items) else {}
+                    price = to_number(item.get("price", ""))
+                    vals = [fa(page * ITEMS_PER_PAGE + idx), item.get("name", ""), fa(item.get("qty", "")),
+                            fa(item.get("approved", "")), money(price) if price is not None else "", item.get("note", "")]
+                    for key, value in zip(keys, vals):
+                        values[f"<{key}{idx}>"] = value
+                for row in ws.iter_rows():
+                    for cell in row:
+                        if isinstance(cell.value, str):
+                            for token, value in values.items():
+                                cell.value = cell.value.replace(token, str(value))
+                ws.sheet_view.rightToLeft = True
+                ws.sheet_properties.pageSetUpPr.fitToPage = True
+                ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 1
+                if not ws.print_area:
+                    ws.print_area = ws.calculate_dimension()
+        wb.save(output_path)
+
+    @staticmethod
+    def excel_action(workbook_path, output_pdf=None):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+$excel = $null
+$book = $null
+try {
+  $excel = New-Object -ComObject Excel.Application
+  $excel.Visible = $false
+  $excel.DisplayAlerts = $false
+  $book = $excel.Workbooks.Open($env:PRINTER_XLSX)
+  if ($env:PRINTER_MODE -eq 'pdf') { $book.ExportAsFixedFormat(0, $env:PRINTER_PDF) }
+  else { $book.PrintOut() }
+} finally {
+  if ($book -ne $null) { $book.Close($false) }
+  if ($excel -ne $null) { $excel.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel) }
+}
+"""
+        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+        env = os.environ.copy()
+        env["PRINTER_XLSX"] = workbook_path
+        env["PRINTER_MODE"] = "pdf" if output_pdf else "print"
+        if output_pdf: env["PRINTER_PDF"] = output_pdf
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                 "-EncodedCommand", encoded], env=env, capture_output=True,
+                                text=True, timeout=180)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "اجرای Excel ناموفق بود.").strip())
+        if output_pdf and (not os.path.isfile(output_pdf) or os.path.getsize(output_pdf) == 0):
+            raise RuntimeError("Excel فایل PDF را ایجاد نکرد.")
 
 
 class FormRenderer:
