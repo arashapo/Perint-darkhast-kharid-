@@ -209,7 +209,7 @@ class Store:
                 if not isinstance(loaded, dict):
                     raise ValueError("ساختار فایل اطلاعات معتبر نیست.")
                 self._merge_and_validate(loaded)
-            except (OSError, ValueError, TypeError) as error:
+            except Exception as error:
                 backup = self.path + ".damaged-" + uuid.uuid4().hex[:6]
                 try:
                     os.replace(self.path, backup)
@@ -233,7 +233,7 @@ class Store:
                 known.add(key)
                 added += 1
         self.data["goods"] = current
-        if added:
+        if added or not os.path.exists(self.path):
             self.save()
 
     @staticmethod
@@ -1357,7 +1357,7 @@ class PrintPage(Page):
             if self.store.save():
                 self.refresh_template_info()
                 self.app.toast("قالب ذخیره شد")
-        except OSError as error:
+        except Exception as error:
             show_error(self, "قالب Excel", "کپی فایل قالب انجام نشد.", error)
 
     def open_office_template(self):
@@ -1371,7 +1371,7 @@ class PrintPage(Page):
                     return
                 self.refresh_template_info()
             os.startfile(path)
-        except (OSError, AttributeError, RuntimeError) as error:
+        except Exception as error:
             show_error(self, "قالب Excel", "باز کردن یا ساخت قالب چاپ انجام نشد.", error)
 
     def copy_logo_to_clipboard(self):
@@ -1398,7 +1398,7 @@ class PrintPage(Page):
             QMessageBox.information(
                 self, "نشان سازمانی",
                 "تصویر نشان در حافظه موقت کپی شد. در Word یا Excel روی محل موردنظر کلیک کنید و Ctrl+V بزنید؛ سپس اندازه و جای آن را تنظیم و فایل قالب را ذخیره کنید.")
-        except OSError as error:
+        except Exception as error:
             show_error(self, "نشان سازمانی", "ذخیره یا آماده‌سازی تصویر نشان سازمانی انجام نشد.", error)
 
     def clear_office_template(self):
