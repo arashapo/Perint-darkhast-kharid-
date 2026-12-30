@@ -651,7 +651,7 @@ class HistoryPage(Page):
 
 
 class GridEditorPage(Page):
-    """پایه صفحات دارای جدول ویرایشی (بانک کالا و امضاکنندگان)."""
+    """پایه صفحات دارای جدول ویرایشی."""
     KEYS, HEADERS = [], []
 
     def __init__(self, app, title, subtitle):
@@ -786,7 +786,7 @@ class ExcelTemplateEngine:
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 1
         ws.page_setup.orientation = "portrait"; ws.page_setup.paperSize = ws.PAPERSIZE_A4
-        ws.print_area = "A1:F23"
+        ws.print_area = "A1:F18"
         wb.save(path)
 
     @classmethod
