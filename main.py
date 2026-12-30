@@ -1924,14 +1924,14 @@ class MainWindow(QMainWindow):
         self.catalog = CatalogPage(self)
         self.printing = PrintPage(self)
         self.settings = SettingsPage(self)
-        # صفحات داشبورد و بانک کالا فعلاً در رابط کاربری پنهان هستند؛
-        # داده‌های قبلی آن‌ها برای پیشنهادهای هوشمند داخلی حفظ می‌شوند.
+        # داشبورد داخلی است؛ بانک کالا باید از منوی اصلی قابل دسترسی باشد.
         for page in (self.dashboard, self.request, self.history, self.catalog,
                      self.printing, self.settings):
             self.stack.addWidget(page)
         entries = [
             (1, "ثبت درخواست", QStyle.SP_FileIcon),
             (2, "سوابق درخواست‌ها", QStyle.SP_FileDialogDetailedView),
+            (3, "بانک اطلاعات کالاها", QStyle.SP_DirOpenIcon),
             (4, "چاپ و PDF", QStyle.SP_DialogSaveButton),
             (5, "تنظیمات", QStyle.SP_FileDialogContentsView),
         ]
