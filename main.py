@@ -483,7 +483,6 @@ class RequestPage(Page):
         self.total.setObjectName("cardTitle")
         actions = row(button("افزودن ردیف", self.add_row, "primary"),
                       button("ویرایش خانه", self.edit_cell),
-                      button("نوشتن متن طولانی", self.edit_long_text),
                       button("حذف ردیف", self.remove_row, "danger"))
         actions.addWidget(self.total)
         box.addLayout(actions)
@@ -525,26 +524,6 @@ class RequestPage(Page):
         if self.table.rowCount():
             self.table.setCurrentCell(index, column)
             self.table.editItem(self.table.item(index, column))
-
-    def edit_long_text(self):
-        item = self.table.currentItem()
-        if item is None:
-            QMessageBox.information(self, "ویرایش متن", "ابتدا سلول موردنظر را انتخاب کنید.")
-            return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("ویرایش متن سلول")
-        dialog.resize(620, 420)
-        layout = QVBoxLayout(dialog)
-        editor = QTextEdit()
-        editor.setAcceptRichText(False)
-        editor.setPlainText(item.text())
-        editor.setPlaceholderText("متن طولانی را اینجا وارد کنید...")
-        layout.addWidget(editor)
-        buttons = row(button("ثبت متن", dialog.accept, "primary"),
-                      button("انصراف", dialog.reject))
-        layout.addLayout(buttons)
-        if dialog.exec() == QDialog.Accepted:
-            item.setText(editor.toPlainText())
 
     def remove_row(self):
         index = self.table.currentRow()
