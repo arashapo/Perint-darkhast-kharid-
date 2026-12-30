@@ -1273,7 +1273,16 @@ class TemplateItem(QGraphicsRectItem):
 class PrintPage(Page):
     def __init__(self, app):
         super().__init__(app, "مرکز چاپ و PDF", "پیش‌نمایش دو نسخه حسابداری و انبار")
+        # قاب یکپارچه و شکیل برای تمام بخش‌های صفحه چاپ
+        workspace = QFrame()
+        workspace.setObjectName("printWorkspace")
+        workspace_layout = QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(16, 16, 16, 16)
+        workspace_layout.setSpacing(16)
+        add_shadow(workspace)
+
         frame, box = card()
+        frame.setObjectName("printControlCard")
         self.requests, self.copies, self.paper = QComboBox(), QComboBox(), QComboBox()
         self.requests.setMinimumWidth(220)
         self.copies.addItems(["هر دو نسخه", "حسابداری", "انبار"])
@@ -1287,7 +1296,7 @@ class PrintPage(Page):
         box.addWidget(self.separate_pdf)
         box.addLayout(row(button("ذخیره PDF", self.export_pdf, "primary", QStyle.SP_DialogSaveButton),
                           button("چاپ", self.print_form)))
-        self.layout_.addWidget(frame)
+        workspace_layout.addWidget(frame)
 
         office_frame, office_box = card("قالب اصلی چاپ Excel")
         self.template_info = QLabel()
@@ -1302,12 +1311,22 @@ class PrintPage(Page):
             button("حذف انتخاب قالب", self.clear_office_template, "danger")
         ))
         office_box.addWidget(button("راهنمای ویرایش قالب چاپ", self.show_template_help))
-        self.layout_.addWidget(office_frame)
+        workspace_layout.addWidget(office_frame)
         self.refresh_template_info()
 
+        preview_frame = QFrame()
+        preview_frame.setObjectName("printPreviewFrame")
+        preview_layout = QVBoxLayout(preview_frame)
+        preview_layout.setContentsMargins(12, 12, 12, 12)
+        preview_layout.setSpacing(12)
+        preview_title = QLabel("پیش‌نمایش و خروجی چاپ")
+        preview_title.setObjectName("printPreviewTitle")
+        preview_layout.addWidget(preview_title)
         self.preview = QVBoxLayout()
         self.preview.setSpacing(16)
-        self.layout_.addLayout(self.preview)
+        preview_layout.addLayout(self.preview)
+        workspace_layout.addWidget(preview_frame)
+        self.layout_.addWidget(workspace)
         tools_frame, tools = card("ویرایشگر قالب چاپ — عناصر سفارشی")
         self.scene = QGraphicsScene(0, 0, 1000, 1414, self)
         self.editor_view = QGraphicsView(self.scene)
@@ -1333,7 +1352,7 @@ class PrintPage(Page):
         tools.addLayout(row(button("اعمال تغییرات", self.apply_element, "primary"),
                             button("ذخیره قالب", self.save_template, "primary"),
                             button("بازگردانی قالب اولیه", self.reset_template, "danger")))
-        self.layout_.addWidget(tools_frame)
+        workspace_layout.addWidget(tools_frame)
         tools_frame.setVisible(False)
         self.editor_frame = tools_frame
         self.scene.selectionChanged.connect(self.load_selected)
@@ -1758,6 +1777,25 @@ QMainWindow, QDialog, QMessageBox { background: #f5f7fb; }
 QScrollArea, #pageBody, QStackedWidget { background: transparent; }
 #sidebar, #card { background: rgba(255,255,255,165); border: 1px solid rgba(255,255,255,235);
     border-radius: 20px; }
+#printWorkspace {
+    background: rgba(255,255,255,105);
+    border: 1px solid #cbd9e8;
+    border-radius: 24px;
+}
+#printControlCard, #card#card {
+    background: rgba(255,255,255,205);
+}
+#printPreviewFrame {
+    background: rgba(239,246,252,190);
+    border: 1px solid #d5e1ee;
+    border-radius: 18px;
+}
+#printPreviewTitle {
+    color: #45627e;
+    font-size: 12pt;
+    font-weight: bold;
+    padding: 2px 6px 6px 6px;
+}
 #brand { font-size: 17pt; font-weight: bold; color: #3f6f9f; padding: 12px; }
 #title { font-size: 20pt; font-weight: bold; }
 #subtitle { color: #7b8494; }
