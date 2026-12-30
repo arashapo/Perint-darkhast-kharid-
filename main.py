@@ -881,6 +881,7 @@ class PrintPage(Page):
         self.paper.addItems(["A4", "A5"])
         for combo in (self.requests, self.copies, self.paper):
             combo.currentIndexChanged.connect(lambda _: self.render_preview())
+        self.requests.currentIndexChanged.connect(lambda _: self.rebuild_editor())
         box.addLayout(row(QLabel("درخواست:"), self.requests))
         box.addLayout(row(QLabel("نسخه:"), self.copies, QLabel("کاغذ:"), self.paper))
         self.separate_pdf = QCheckBox("ذخیره نسخه حسابداری و انبار در دو فایل جدا")
@@ -955,7 +956,6 @@ class PrintPage(Page):
             painter.end()
             background = self.scene.addPixmap(QPixmap.fromImage(image))
             background.setZValue(-10000)
-            background.setFlag(background.GraphicsItemFlag.ItemIsSelectable, False)
             background.setAcceptedMouseButtons(Qt.NoButton)
         for data in self.store.data["settings"].get("template_elements", []):
             item = TemplateItem(data)
