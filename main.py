@@ -821,7 +821,7 @@ class ExcelTemplateEngine:
         base = wb.active
         source = wb.copy_worksheet(base)
         for sheet in list(wb.worksheets):
-            if sheet is not base:
+            if sheet is not base and sheet is not source:
                 wb.remove(sheet)
         first = True
         items = record.get("items", [])
@@ -1128,7 +1128,7 @@ class PrintPage(Page):
     def open_office_template(self):
         path = self.store.data["settings"].get("template_path", "")
         try:
-            if not path or not os.path.isfile(path):
+            if not path or not os.path.isfile(path) or not path.lower().endswith(".xlsx"):
                 path = os.path.join(self.template_folder(), "purchase_template.xlsx")
                 ExcelTemplateEngine.create_default(path)
                 self.store.data["settings"]["template_path"] = path
@@ -1308,7 +1308,7 @@ class PrintPage(Page):
         if not record:
             raise RuntimeError("ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
         template = self.store.data["settings"].get("template_path", "")
-        if not template or not os.path.isfile(template):
+        if not template or not os.path.isfile(template) or not template.lower().endswith(".xlsx"):
             template = os.path.join(self.template_folder(), "purchase_template.xlsx")
             ExcelTemplateEngine.create_default(template)
             self.store.data["settings"]["template_path"] = template
