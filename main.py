@@ -457,13 +457,15 @@ class RequestPage(Page):
         self.table = make_table(["ردیف", "شرح کالا", "مقدار درخواستی", "مقدار تصویبی",
                                  "برآورد قیمت", "ملاحظات"], editable=True)
         header = self.table.horizontalHeader()
+        # اندازه ستون‌ها و ارتفاع ردیف‌ها فقط برای راحتی ورود اطلاعات در این صفحه است.
+        # چاپ از قالب مستقل Excel / FormRenderer استفاده می‌کند و این اندازه‌ها را نمی‌خواند.
         header.setSectionResizeMode(QHeaderView.Interactive)
-        header.setSectionResizeMode(0, QHeaderView.Fixed)
-        self.table.setColumnWidth(0, 60)
         header.setStretchLastSection(False)
+        for column, width in enumerate((60, 300, 130, 130, 140, 180)):
+            self.table.setColumnWidth(column, width)
         self.table.verticalHeader().setVisible(True)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        self.table.verticalHeader().setDefaultSectionSize(48)
+        self.table.verticalHeader().setDefaultSectionSize(72)
         self.table.setWordWrap(True)
         self.table.setTextElideMode(Qt.ElideNone)
         self.table.setSelectionBehavior(QAbstractItemView.SelectItems)
