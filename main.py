@@ -1123,3 +1123,40 @@ class MainWindow(QMainWindow):
             self.animation.stop()
         page.refresh()
         self.stack.setCurrentIndex(index)
+
+    def toast(self, message):
+        self.toast_label.setText(str(message))
+        self.toast_label.adjustSize()
+        self.toast_label.move(max(16, (self.width() - self.toast_label.width()) // 2), 24)
+        self.toast_label.raise_()
+        self.toast_label.show()
+        self.toast_timer.start(2400)
+
+    def discard_ok(self):
+        if not self.request.dirty:
+            return True
+        return confirm(self, "تغییرات ذخیره‌نشده هستند. بدون ذخیره خارج شوید؟")
+
+    def new_request(self):
+        if not self.discard_ok():
+            return
+        self.request.load(None)
+        self.go(1)
+
+    def show_print(self, request_id):
+        self.printing.refresh(request_id)
+        self.go(5)
+        
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("مدیریت درخواست خرید")
+    app.setLayoutDirection(Qt.RightToLeft)
+    window = MainWindow()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
