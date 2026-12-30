@@ -44,3 +44,21 @@ jobs:
               assert required in names, f"قلم ضروری وجود ندارد: {required}"
           print(f"تعداد کالاهای یکتا: {len(names)}")
           PY
+
+      - name: بررسی قابلیت‌های پیشنهاد و قالب چاپ
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          source = Path("main.py").read_text(encoding="utf-8")
+          checks = {
+              "حذف از حافظه آموخته‌شده": 'learned[field] = [old for old in old_learned' in source,
+              "مسدودسازی پیشنهاد حذف‌شده": 'excluded[field] = old_blocked + [word]' in source,
+              "پیشنهاد مستقل مقدار درخواستی": 'setItemDelegateForColumn(2, SuggestDelegate(' in source,
+              "اعتبارسنجی قالب Excel": 'def validate_template(cls, template_path):' in source,
+              "گسترش محدوده چاپ": 'محدوده چاپ قدیمی قالب' in source,
+          }
+          for name, passed in checks.items():
+              print(("PASS" if passed else "FAIL") + ": " + name)
+          assert all(checks.values()), "یکی از قابلیت‌های اصلاح‌شده در سورس موجود نیست."
+          PY
