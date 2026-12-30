@@ -937,9 +937,30 @@ class PrintPage(Page):
         return result
 
     def rebuild_editor(self):
+        """نمایش فرم واقعی چاپ به‌عنوان زمینه و عناصر سفارشی روی همان صفحه."""
         self.scene.clear()
+        record = next((r for r in self.store.data["requests"]
+                       if r["id"] == self.requests.currentData()), None)
+        if record is None and self.store.data["requests"]:
+            record = self.store.data["requests"][-1]
+        if record is not None:
+            renderer = FormRenderer(
+                record, self.store.data["signers"], QApplication.font().family(),
+                self.store.data["settings"].get("template_elements", [])
+            )
+            image = QImage(renderer.W, renderer.H, QImage.Format_ARGB32)
+            image.fill(Qt.white)
+            painter = QPainter(image)
+            renderer.paint(painter, 0, "حسابداری")
+            painter.end()
+            background = self.scene.addPixmap(QPixmap.fromImage(image))
+            background.setZValue(-10000)
+            background.setFlag(background.GraphicsItemFlag.ItemIsSelectable, False)
+            background.setAcceptedMouseButtons(Qt.NoButton)
         for data in self.store.data["settings"].get("template_elements", []):
-            self.scene.addItem(TemplateItem(data))
+            item = TemplateItem(data)
+            item.setZValue(10)
+            self.scene.addItem(item)
 
     def add_element(self, kind):
         data = {"kind":kind,"x":100,"y":450,"w":220,"h":60,"rotation":0,"text":"متن جدید","size":20,"color":"#222222","line":1,"page":"all"}
