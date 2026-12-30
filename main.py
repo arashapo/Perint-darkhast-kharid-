@@ -5,7 +5,6 @@ import base64
 import subprocess
 import tempfile
 import datetime
-import html
 import json
 import os
 import re
@@ -30,13 +29,6 @@ ITEMS_PER_PAGE = 10
 SIGNER_COUNT = 7
 FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 EN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
-
-# اصلاح‌های پیشنهادی (فقط نمایش داده می‌شوند)
-CORRECTIONS = {
-    "درخاست": "درخواست", "درخوست": "درخواست", "لطفآ": "لطفاً", "لطفا": "لطفاً",
-    "حتما": "حتماً", "کامپیوطر": "کامپیوتر", "پرینطر": "پرینتر", "مصرفى": "مصرفی",
-}
-
 
 def fa(value):
     return str(value).translate(FA_DIGITS)
@@ -75,14 +67,6 @@ def jalali_today():
     return fa(f"{jy}/{jm:02d}/{jd:02d}")
 
 
-def suggest_correction(text):
-    fixed = text.replace("ي", "ی").replace("ك", "ک")
-    fixed = re.sub(r"[ \t]+", " ", fixed).strip()
-    fixed = re.sub(r" ([،؛.؟!:])", r"\1", fixed)
-    fixed = " ".join(CORRECTIONS.get(word, word) for word in fixed.split(" "))
-    return fixed if fixed and fixed != text else ""
-
-
 # ───────────────────────── داده‌ها ─────────────────────────
 class Store:
     """ذخیره امن اطلاعات برنامه با اعتبارسنجی ساختار و نسخه پشتیبان."""
@@ -93,7 +77,7 @@ class Store:
         goods = ["موس", "موتور", "مواد مصرفی", "مانیتور", "کیبورد", "کاغذ A4", "کارتریج", "پرینتر"]
         self.data = {"requests": [], "goods": [{"name": n, "unit": "عدد", "note": ""} for n in goods],
                      "signers": [{"first": "", "last": "", "role": ""} for _ in range(SIGNER_COUNT)],
-                     "settings": {"font": "", "size": 10, "animations": True}}
+                     "learned_words": [], "settings": {"font": "", "size": 10, "animations": True}}
         self.load_error = ""
         if os.path.exists(self.path):
             try:
@@ -117,6 +101,9 @@ class Store:
     def _merge_and_validate(self, loaded):
         requests, goods = loaded.get("requests", []), loaded.get("goods", self.data["goods"])
         signers, settings = loaded.get("signers", self.data["signers"]), loaded.get("settings", {})
+        learned_words = loaded.get("learned_words", [])
+        if not isinstance(learned_words, list):
+            learned_words = []
         if not all(isinstance(x, list) for x in (requests, goods, signers)):
             raise ValueError("ساختار فهرست‌ها معتبر نیست.")
         clean_requests = []
@@ -142,7 +129,15 @@ class Store:
         if not isinstance(settings, dict): settings = {}
         try: size = max(8, min(16, int(settings.get("size", 10))))
         except (TypeError, ValueError): size = 10
+        clean_words, seen_words = [], set()
+        for word in learned_words:
+            word = self._text(word).strip()
+            key = word.casefold()
+            if word and key not in seen_words:
+                seen_words.add(key)
+                clean_words.append(word)
         self.data = {"requests": clean_requests, "goods": clean_goods, "signers": clean_signers,
+                     "learned_words": clean_words,
                      "settings": {"font": self._text(settings.get("font","")), "size": size,
                                   "animations": bool(settings.get("animations", True)),
                                   "template_elements": [e for e in settings.get("template_elements", []) if isinstance(e, dict)][:100],
@@ -191,9 +186,20 @@ class Store:
     def goods_names(self):
         return self.suggestions("name")
 
+    def remember_word(self, word):
+        """ذخیره فوری واژه‌های کامل‌شده توسط کاربر در واژگان شخصی برنامه."""
+        word = str(word or "").strip(" \t\r\n،؛,.!?؟:()[]{}\"'")
+        if not word or len(word) < 2:
+            return
+        words = self.data.setdefault("learned_words", [])
+        if any(str(old).casefold() == word.casefold() for old in words):
+            return
+        words.append(word)
+        self.save()
+
     def suggestions(self, field):
-        """پیشنهادها از داده‌های قبلی خود کاربر ساخته می‌شوند؛ بدون درج خودکار."""
-        values = []
+        """پیشنهادها از واژگان شخصی و اطلاعات قبلی کاربر ساخته می‌شوند."""
+        values = list(self.data.get("learned_words", []))
         if field == "name":
             values.extend(g.get("name", "") for g in self.data["goods"])
         for request in self.data["requests"]:
@@ -288,21 +294,40 @@ def confirm(parent, message):
 
 
 class SuggestEdit(QLineEdit):
-    """پیشنهاد کلمه؛ متن فقط با انتخاب خود کاربر درج می‌شود."""
+    """پیشنهاد واژه از حافظه شخصی؛ درج فقط با انتخاب صریح کاربر."""
 
-    def __init__(self, words_provider, parent=None):
+    def __init__(self, words_provider, remember_word=None, parent=None):
         super().__init__(parent)
         self.words_provider = words_provider
+        self.remember_word = remember_word
         self.model = QStringListModel(self)
         self.completer_ = QCompleter(self.model, self)
         self.completer_.setWidget(self)
-        self.completer_.setCompletionMode(QCompleter.UnfilteredPopupCompletion)
+        self.completer_.setCompletionMode(QCompleter.PopupCompletion)
+        self.completer_.setCaseSensitivity(Qt.CaseInsensitive)
         self.completer_.activated[str].connect(self.setText)
         self.textEdited.connect(self.show_suggestions)
+        self.textEdited.connect(self.remember_completed_words)
+        self.editingFinished.connect(self.remember_final_word)
+
+    def remember_completed_words(self, text):
+        if not self.remember_word:
+            return
+        # فقط واژه‌ای ذخیره می‌شود که کاربر با فاصله یا نشانه‌گذاری کامل کرده باشد.
+        if text and re.search(r"[\s،؛,.!?؟:]", text[-1]):
+            parts = re.split(r"[\s،؛,.!?؟:]+", text[:-1])
+            if parts and parts[-1]:
+                self.remember_word(parts[-1])
+
+    def remember_final_word(self):
+        if self.remember_word:
+            parts = re.split(r"[\s،؛,.!?؟:]+", self.text().strip())
+            if parts and parts[-1]:
+                self.remember_word(parts[-1])
 
     def show_suggestions(self, text):
-        key = text.strip()
-        matches = [w for w in self.words_provider() if key and w.startswith(key) and w != key]
+        key = re.split(r"[\s،؛,.!?؟:]+", text)[-1]
+        matches = [w for w in self.words_provider() if key and w.casefold().startswith(key.casefold()) and w.casefold() != key.casefold()]
         self.model.setStringList(matches[:8])
         if matches:
             self.completer_.complete()
@@ -311,41 +336,13 @@ class SuggestEdit(QLineEdit):
 
 
 class SuggestDelegate(QStyledItemDelegate):
-    def __init__(self, words_provider, parent=None):
+    def __init__(self, words_provider, remember_word, parent=None):
         super().__init__(parent)
         self.words_provider = words_provider
+        self.remember_word = remember_word
 
     def createEditor(self, parent, option, index):
-        return SuggestEdit(self.words_provider, parent)
-
-
-class CorrectionBar(QFrame):
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("hint")
-        layout = QHBoxLayout(self)
-        self.label = QLabel()
-        self.label.setWordWrap(True)
-        layout.addWidget(self.label, 1)
-        layout.addWidget(button("اعمال پیشنهاد", self.accept, "primary"))
-        layout.addWidget(button("نادیده گرفتن", self.hide))
-        self.apply = None
-        self.hide()
-
-    def offer(self, original, apply):
-        fixed = suggest_correction(original)
-        if not fixed:
-            self.hide()
-            return
-        self.apply = lambda: apply(fixed)
-        self.label.setText(f"پیشنهاد اصلاح: <b>{html.escape(fixed)}</b>")
-        self.show()
-
-    def accept(self):
-        action, self.apply = self.apply, None
-        self.hide()
-        if action:
-            action()
+        return SuggestEdit(self.words_provider, self.remember_word, parent)
 
 
 class Page(QScrollArea):
@@ -436,7 +433,8 @@ class RequestPage(Page):
         grid.setSpacing(10)
         self.inputs = {}
         for index, (key, caption, _) in enumerate(self.FIELDS):
-            edit = SuggestEdit(lambda field=key: self.store.suggestions(field))
+            edit = SuggestEdit(lambda field=key: self.store.suggestions(field),
+                                self.store.remember_word)
             edit.setPlaceholderText("اختیاری" if key in ("number", "date") else "")
             edit.textChanged.connect(self.mark_dirty)
             self.inputs[key] = edit
@@ -447,10 +445,6 @@ class RequestPage(Page):
         box.addLayout(grid)
         box.addLayout(row(button("تاریخ امروز", lambda: self.inputs["date"].setText(jalali_today())),
                           button("شماره خودکار", self.auto_number)))
-        self.correction = CorrectionBar()
-        box.addWidget(self.correction)
-        self.inputs["subject"].editingFinished.connect(
-            lambda: self.correction.offer(self.inputs["subject"].text(), self.inputs["subject"].setText))
         self.layout_.addWidget(frame)
 
         frame, box = card("اقلام درخواستی")
@@ -470,8 +464,10 @@ class RequestPage(Page):
         self.table.setTextElideMode(Qt.ElideNone)
         self.table.setSelectionBehavior(QAbstractItemView.SelectItems)
         self.table.setMinimumHeight(360)
-        self.table.setItemDelegateForColumn(1, SuggestDelegate(lambda: self.store.suggestions("name"), self.table))
-        self.table.setItemDelegateForColumn(5, SuggestDelegate(lambda: self.store.suggestions("note"), self.table))
+        self.table.setItemDelegateForColumn(1, SuggestDelegate(
+            lambda: self.store.suggestions("name"), self.store.remember_word, self.table))
+        self.table.setItemDelegateForColumn(5, SuggestDelegate(
+            lambda: self.store.suggestions("note"), self.store.remember_word, self.table))
         self.table.itemChanged.connect(self.item_changed)
         box.addWidget(self.table)
         self.total = QLabel()
@@ -501,7 +497,6 @@ class RequestPage(Page):
         self.table.setRowCount(0)
         for item in request["items"] or [{}]:
             self.add_row(item)
-        self.correction.hide()
         self.loading = self.dirty = False
         self.update_total()
 
@@ -552,7 +547,6 @@ class RequestPage(Page):
         self.table.removeRow(index)
         for i in range(self.table.rowCount()):
             self.table.item(i, 0).setText(fa(i + 1))
-        self.correction.hide()
         self.mark_dirty()
         self.update_total()
 
@@ -561,8 +555,6 @@ class RequestPage(Page):
             return
         self.mark_dirty()
         self.update_total()
-        if item.column() in (1, 5):
-            self.correction.offer(item.text(), item.setText)
 
     def items(self):
         result = []
