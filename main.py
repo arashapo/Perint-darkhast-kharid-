@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import datetime
 import json
+import math
 import os
 import re
 import shutil
@@ -38,7 +39,8 @@ def fa(value):
 def to_number(text):
     clean = str(text).translate(EN_DIGITS).replace(",", "").replace("٬", "").replace("٫", ".").strip()
     try:
-        return float(clean)
+        number = float(clean)
+        return number if math.isfinite(number) else None
     except ValueError:
         return None
 
@@ -265,8 +267,17 @@ class Store:
                 clean["signers_snapshot"] = [{k: self._text(x.get(k, "")) for k in ("first","last","role")}
                                              for x in snap[:SIGNER_COUNT] if isinstance(x, dict)]
             clean_requests.append(clean)
-        clean_goods = [{k: self._text(x.get(k, "")) for k in ("name","unit","note")}
-                       for x in goods if isinstance(x, dict)]
+        clean_goods, seen_goods = [], set()
+        for raw_good in goods:
+            if not isinstance(raw_good, dict):
+                continue
+            item = {"name": self._text(raw_good.get("name", "")).strip(),
+                    "unit": self._text(raw_good.get("unit", "")).strip(),
+                    "note": self._text(raw_good.get("note", "")).strip()}
+            key = item["name"].replace("ي", "ی").replace("ك", "ک").casefold()
+            if item["name"] and key not in seen_goods:
+                seen_goods.add(key)
+                clean_goods.append(item)
         clean_signers = [{k: self._text(x.get(k, "")) for k in ("first","last","role")}
                          for x in signers[:SIGNER_COUNT] if isinstance(x, dict)]
         clean_signers += [{"first":"","last":"","role":""} for _ in range(SIGNER_COUNT-len(clean_signers))]
@@ -1043,7 +1054,7 @@ class ExcelTemplateEngine:
             for page in range(pages):
                 ws = base if first else wb.copy_worksheet(source)
                 if not first:
-                    for image in getattr(source, "_images", []):
+                    for image in getattr(base, "_images", []):
                         ws.add_image(copy.deepcopy(image))
                 first = False
                 ws.title = (("حسابداری" if copy_name == "حسابداری" else "انبار") + f"-{page+1}")[:31]
@@ -1366,10 +1377,12 @@ class PrintPage(Page):
         path = self.store.data["settings"].get("template_path", "")
         try:
             if not path or not os.path.isfile(path) or not path.lower().endswith(".xlsx"):
+                old_path = self.store.data["settings"].get("template_path", "")
                 path = os.path.join(self.template_folder(), "purchase_template.xlsx")
                 ExcelTemplateEngine.create_default(path)
                 self.store.data["settings"]["template_path"] = path
                 if not self.store.save():
+                    self.store.data["settings"]["template_path"] = old_path
                     return
                 self.refresh_template_info()
             os.startfile(path)
@@ -1393,8 +1406,10 @@ class PrintPage(Page):
             if os.path.abspath(path) != os.path.abspath(target):
                 shutil.copy2(path, target)
             QApplication.clipboard().setImage(image)
+            old_logo_path = self.store.data["settings"].get("logo_path", "")
             self.store.data["settings"]["logo_path"] = target
             if not self.store.save():
+                self.store.data["settings"]["logo_path"] = old_logo_path
                 return
             self.open_office_template()
             QMessageBox.information(
@@ -1863,10 +1878,15 @@ class MainWindow(QMainWindow):
 
     def go(self, index):
         page = self.stack.widget(index)
+        if page is None:
+            return
         if self.animation:
             self.animation.stop()
         page.refresh()
         self.stack.setCurrentIndex(index)
+        nav_button = self.nav.button(index) if hasattr(self, "nav") else None
+        if nav_button is not None:
+            nav_button.setChecked(True)
 
     def toast(self, message):
         self.toast_label.setText(str(message))
