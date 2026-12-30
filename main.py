@@ -12,9 +12,9 @@ import shutil
 import sys
 import uuid
 
-from PySide6.QtCore import (Qt, QEasingCurve, QMarginsF, QPoint, QPropertyAnimation, QRectF,
+from PySide6.QtCore import (QUrl, Qt, QEasingCurve, QMarginsF, QPoint, QPropertyAnimation, QRectF,
                             QStandardPaths, QStringListModel, QTimer)
-from PySide6.QtGui import (QColor, QFont, QFontDatabase, QImage, QPageLayout, QPageSize,
+from PySide6.QtGui import (QDesktopServices, QColor, QFont, QFontDatabase, QImage, QPageLayout, QPageSize,
                            QPainter, QPdfWriter, QPen, QPixmap, QTextOption)
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
@@ -1368,29 +1368,48 @@ class PrintPage(Page):
         self.print_form(parent)
 
     def print_form(self, parent=None):
+        host = parent or self
         if not self.requests.currentData():
-            QMessageBox.information(parent or self, "چاپ", "ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
-            return
-        printer = QPrinter(QPrinter.HighResolution)
-        dialog = QPrintDialog(printer, parent or self)
-        dialog.setWindowTitle("انتخاب چاپگر ویندوز")
-        if dialog.exec() != QDialog.Accepted:
-            return
-        printer_name = printer.printerName().strip()
-        if not printer_name:
-            QMessageBox.warning(parent or self, "چاپ", "چاپگری انتخاب نشده است.")
+            QMessageBox.information(host, "چاپ", "ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
             return
         names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [self.copies.currentText()]
         book = None
+        preview_pdf = os.path.join(tempfile.gettempdir(), "purchase-preview-" + uuid.uuid4().hex + ".pdf")
         try:
+            # ابتدا از همان فایل Excel و قالب واقعی، PDF پیش‌نمایش ساخته می‌شود.
             book = self._make_excel_output(names)
+            ExcelTemplateEngine.excel_action(book, preview_pdf)
+            if not os.path.isfile(preview_pdf) or os.path.getsize(preview_pdf) == 0:
+                raise RuntimeError("فایل پیش‌نمایش PDF ساخته نشد.")
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(preview_pdf)):
+                raise RuntimeError("نمایشگر PDF ویندوز نتوانست فایل پیش‌نمایش را باز کند.")
+            answer = QMessageBox.question(
+                host, "تأیید چاپ",
+                "پیش‌نمایش درخواست در نمایشگر PDF باز شد.\n"
+                "پس از بررسی سند، برای ادامه و انتخاب چاپگر، «بله» را بزنید.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
+            )
+            if answer != QMessageBox.Yes:
+                return
+            printer = QPrinter(QPrinter.HighResolution)
+            dialog = QPrintDialog(printer, host)
+            dialog.setWindowTitle("انتخاب چاپگر ویندوز")
+            if dialog.exec() != QDialog.Accepted:
+                return
+            printer_name = printer.printerName().strip()
+            if not printer_name:
+                QMessageBox.warning(host, "چاپ", "چاپگری انتخاب نشده است.")
+                return
             ExcelTemplateEngine.excel_action(book, printer_name=printer_name)
             self.app.toast(f"درخواست برای چاپگر «{printer_name}» ارسال شد")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            QMessageBox.critical(parent or self, "چاپ Excel", f"چاپ انجام نشد:\n{error}\n\nبرای چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
+            QMessageBox.critical(host, "چاپ و پیش‌نمایش", f"عملیات چاپ انجام نشد:\n{error}\n\nبرای ساخت پیش‌نمایش و چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
         finally:
             if book and os.path.exists(book):
                 try: os.remove(book)
+                except OSError: pass
+            if os.path.exists(preview_pdf):
+                try: os.remove(preview_pdf)
                 except OSError: pass
 
 
