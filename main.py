@@ -1037,19 +1037,19 @@ class PrintPage(Page):
                           button("چاپ", self.print_form)))
         self.layout_.addWidget(frame)
 
-        office_frame, office_box = card("قالب اصلی Word / Excel")
+        office_frame, office_box = card("قالب اصلی چاپ Excel")
         self.template_info = QLabel()
         self.template_info.setWordWrap(True)
         office_box.addWidget(self.template_info)
         office_box.addLayout(row(
-            button("انتخاب قالب Word / Excel", self.choose_office_template, "primary"),
-            button("باز کردن قالب برای ویرایش", self.open_office_template)
+            button("ویرایش قالب چاپ در Excel", self.open_office_template, "primary"),
+            button("انتخاب فایل Excel", self.choose_office_template)
         ))
         office_box.addLayout(row(
             button("افزودن نشان سازمانی (عکس)", self.copy_logo_to_clipboard),
             button("حذف انتخاب قالب", self.clear_office_template, "danger")
         ))
-        office_box.addWidget(QLabel("قالب DOCX یا XLSX را انتخاب کنید. ویرایش و درج عکس در Word یا Excel انجام می‌شود؛ برای درج عکس، دکمه نشان را بزنید و در سند Ctrl+V کنید."))
+        office_box.addWidget(QLabel("اندازه سلول‌ها، ادغام، رنگ، لوگو و محل فیلدها را در Excel ویرایش کنید. عبارت‌های داخل <> محل درج خودکار اطلاعات هستند؛ آن‌ها را حذف نکنید."))
         self.layout_.addWidget(office_frame)
         self.refresh_template_info()
 
@@ -1104,16 +1104,15 @@ class PrintPage(Page):
 
     def choose_office_template(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "انتخاب قالب Word یا Excel", "",
-            "قالب‌های Word و Excel (*.docx *.xlsx)")
+            self, "انتخاب قالب Excel", "", "قالب Excel (*.xlsx)")
         if not path:
             return
         ext = os.path.splitext(path)[1].lower()
-        if ext not in (".docx", ".xlsx"):
-            QMessageBox.warning(self, "قالب", "فقط فایل DOCX یا XLSX پشتیبانی می‌شود.")
+        if ext != ".xlsx":
+            QMessageBox.warning(self, "قالب", "فقط فایل XLSX پشتیبانی می‌شود.")
             return
         try:
-            target = os.path.join(self.template_folder(), "purchase_template" + ext)
+            target = os.path.join(self.template_folder(), "purchase_template.xlsx")
             if os.path.abspath(path) != os.path.abspath(target):
                 shutil.copy2(path, target)
             self.store.data["settings"]["template_path"] = target
@@ -1125,13 +1124,17 @@ class PrintPage(Page):
 
     def open_office_template(self):
         path = self.store.data["settings"].get("template_path", "")
-        if not path or not os.path.isfile(path):
-            QMessageBox.information(self, "قالب", "ابتدا فایل Word یا Excel را انتخاب کنید.")
-            return
         try:
+            if not path or not os.path.isfile(path):
+                path = os.path.join(self.template_folder(), "purchase_template.xlsx")
+                ExcelTemplateEngine.create_default(path)
+                self.store.data["settings"]["template_path"] = path
+                if not self.store.save():
+                    return
+                self.refresh_template_info()
             os.startfile(path)
-        except (OSError, AttributeError) as error:
-            QMessageBox.critical(self, "قالب", f"باز کردن فایل ممکن نشد:\n{error}")
+        except (OSError, AttributeError, RuntimeError) as error:
+            QMessageBox.critical(self, "قالب Excel", f"باز کردن یا ساخت قالب ممکن نشد:\n{error}")
 
     def copy_logo_to_clipboard(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1310,56 +1313,69 @@ class PrintPage(Page):
             painter.restore()
         return painter.end()
 
+    def _make_excel_output(self, names):
+        record = next((r for r in self.store.data["requests"]
+                       if r["id"] == self.requests.currentData()), None)
+        if not record:
+            raise RuntimeError("ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
+        template = self.store.data["settings"].get("template_path", "")
+        if not template or not os.path.isfile(template):
+            template = os.path.join(self.template_folder(), "purchase_template.xlsx")
+            ExcelTemplateEngine.create_default(template)
+            self.store.data["settings"]["template_path"] = template
+            if not self.store.save():
+                raise RuntimeError("مسیر قالب ذخیره نشد.")
+            self.refresh_template_info()
+        output = os.path.join(tempfile.gettempdir(), "purchase-print-" + uuid.uuid4().hex + ".xlsx")
+        ExcelTemplateEngine.build(template, record, names, output, self.store.data["signers"])
+        return output
+
     def export_pdf(self):
-        renderer, pages = self.job()
-        if not renderer:
-            QMessageBox.information(self, "PDF", "ابتدا یک درخواست ذخیره کنید.")
+        if not self.requests.currentData():
+            QMessageBox.information(self, "PDF", "ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
             return
         path, _ = QFileDialog.getSaveFileName(self, "ذخیره PDF", "purchase-request.pdf", "PDF (*.pdf)")
         if not path:
             return
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
-        jobs = [(path, pages)]
-        if self.separate_pdf.isChecked() and self.copies.currentIndex() == 0:
-            base, _ = os.path.splitext(path)
-            jobs = [(base + "-hesabdari.pdf", [(n,p) for n,p in pages if n == "حسابداری"]),
-                    (base + "-anbar.pdf", [(n,p) for n,p in pages if n == "انبار"])]
-        created = []
+        names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [self.copies.currentText()]
         try:
-            for target, target_pages in jobs:
-                created.append(target)
-                writer = QPdfWriter(target)
-                writer.setResolution(300)
-                writer.setPageSize(self.page_size())
-                writer.setPageOrientation(QPageLayout.Portrait)
-                writer.setPageMargins(QMarginsF(5, 5, 5, 5), QPageLayout.Millimeter)
-                if not self.draw_job(writer, renderer, target_pages) or not os.path.exists(target) or os.path.getsize(target) == 0:
-                    raise OSError("ساخت یکی از فایل‌های PDF ناموفق بود.")
-            self.app.toast("PDF با موفقیت ذخیره شد")
-        except OSError as error:
-            for target in created:
+            if self.separate_pdf.isChecked() and len(names) == 2:
+                base, _ = os.path.splitext(path)
+                for name, suffix in (("حسابداری", "-hesabdari.pdf"), ("انبار", "-anbar.pdf")):
+                    book = self._make_excel_output([name])
+                    try:
+                        ExcelTemplateEngine.excel_action(book, base + suffix)
+                    finally:
+                        if os.path.exists(book): os.remove(book)
+                self.app.toast("دو فایل PDF از قالب Excel ساخته شد")
+            else:
+                book = self._make_excel_output(names)
                 try:
-                    if os.path.exists(target):
-                        os.remove(target)
-                except OSError:
-                    pass
-            QMessageBox.critical(self, "PDF", f"ذخیره PDF کامل نشد:\n{error}")
+                    ExcelTemplateEngine.excel_action(book, path)
+                finally:
+                    if os.path.exists(book): os.remove(book)
+                self.app.toast("PDF از قالب Excel ذخیره شد")
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            QMessageBox.critical(self, "خروجی Excel", f"ساخت PDF انجام نشد:\n{error}\n\nبرای چاپ و PDF، Microsoft Excel باید روی ویندوز نصب باشد.")
 
     def print_form(self):
-        renderer, pages = self.job()
-        if not renderer:
-            QMessageBox.information(self, "چاپ", "ابتدا یک درخواست ذخیره کنید.")
+        if not self.requests.currentData():
+            QMessageBox.information(self, "چاپ", "ابتدا یک درخواست ذخیره‌شده انتخاب کنید.")
             return
-        printer = QPrinter(QPrinter.HighResolution)
-        printer.setPageSize(self.page_size())
-        printer.setPageOrientation(QPageLayout.Portrait)
-        printer.setPageMargins(QMarginsF(5, 5, 5, 5), QPageLayout.Millimeter)
-        if QPrintDialog(printer, self).exec() == QDialog.Accepted:
-            if self.draw_job(printer, renderer, pages):
-                self.app.toast("به چاپگر ارسال شد")
-            else:
-                QMessageBox.critical(self, "چاپ", "چاپ انجام نشد.")
+        names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [self.copies.currentText()]
+        book = None
+        try:
+            book = self._make_excel_output(names)
+            ExcelTemplateEngine.excel_action(book)
+            self.app.toast("فرم از طریق Excel به چاپگر پیش‌فرض ارسال شد")
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            QMessageBox.critical(self, "چاپ Excel", f"چاپ انجام نشد:\n{error}\n\nبرای چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
+        finally:
+            if book and os.path.exists(book):
+                try: os.remove(book)
+                except OSError: pass
 
 
 class SettingsPage(Page):
