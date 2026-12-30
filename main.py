@@ -68,16 +68,107 @@ def jalali_today():
 
 
 # ───────────────────────── داده‌ها ─────────────────────────
+def build_default_goods():
+    """ساخت بانک اولیه بیش از هزار قلم کالای رایج، بدون نیاز به اینترنت هنگام اجرا."""
+    groups = [
+        ("نوشت‌افزار", "عدد",
+         ["خودکار", "روان‌نویس", "مداد مشکی", "مداد قرمز", "مداد رنگی", "ماژیک وایت‌برد",
+          "ماژیک دائمی", "ماژیک هایلایت", "ماژیک نقاشی", "مداد نوکی", "مغز اتود",
+          "خودنویس", "غلط‌گیر قلمی", "لاک غلط‌گیر", "گچ تحریر"],
+         ["رنگ مشکی", "رنگ آبی", "رنگ قرمز", "رنگ سبز", "نوک ۰٫۵", "نوک ۰٫۷",
+          "بسته ۶ عددی", "بسته ۱۲ عددی", "بسته ۲۴ عددی"]),
+        ("کاغذ و اقلام چاپ", "بسته",
+         ["کاغذ A4", "کاغذ A3", "کاغذ A5", "کاغذ A6", "کاغذ رنگی", "کاغذ گلاسه",
+          "کاغذ پشت چسب‌دار", "کاغذ عکس", "کاغذ فاکتور", "کاغذ کاربن", "مقوای سفید",
+          "مقوای رنگی"],
+         ["گرماژ ۶۰ گرم", "گرماژ ۷۰ گرم", "گرماژ ۸۰ گرم", "گرماژ ۱۰۰ گرم",
+          "گرماژ ۱۲۰ گرم", "بسته ۱۰۰ برگ", "بسته ۲۵۰ برگ", "بسته ۵۰۰ برگ",
+          "رنگ سفید", "رنگ کرم"]),
+        ("بایگانی و لوازم رومیزی", "عدد",
+         ["زونکن", "پوشه دکمه‌دار", "پوشه کش‌دار", "پوشه آویز", "پوشه مقوایی",
+          "پوشه پلاستیکی", "کاور پلاستیکی", "طلق صحافی", "شیرازه", "کلاسور",
+          "دفتر یادداشت", "دفتر ثبت", "دفتر حضور و غیاب", "دفتر اندیکاتور"],
+         ["سایز A4", "سایز A5", "رنگ آبی", "رنگ مشکی", "رنگ قرمز",
+          "رنگ سبز", "بسته ۱۰ عددی", "بسته ۵۰ عددی"]),
+        ("چسب و نوار", "عدد",
+         ["چسب ۱۲۳", "چسب رازی", "چسب موش", "چسب نواری", "چسب نواری پهن",
+          "چسب کاغذی", "چسب ماتیکی", "چسب مایع", "چسب دوطرفه", "چسب برق"],
+         ["شفاف", "رنگی", "عرض باریک", "عرض متوسط", "عرض پهن",
+          "بسته کوچک", "بسته بزرگ", "بسته چندتایی"]),
+        ("رایانه و لوازم جانبی", "عدد",
+         ["ماوس", "کیبورد", "مانیتور", "پایه مانیتور", "پد ماوس", "فلش مموری",
+          "هارد اکسترنال", "حافظه SSD", "حافظه RAM", "کارت شبکه", "دانگل بلوتوث",
+          "هاب USB", "وب‌کم", "هدست رایانه", "بلندگوی رایانه", "کابل HDMI",
+          "کابل VGA", "کابل DisplayPort", "کابل USB", "کابل شبکه"],
+         ["مدل سیمی", "مدل بی‌سیم", "رنگ مشکی", "رنگ سفید", "ظرفیت ۳۲ گیگابایت",
+          "ظرفیت ۶۴ گیگابایت", "ظرفیت ۱۲۸ گیگابایت", "طول ۱ متر"]),
+        ("پرینتر و ملزومات چاپگر", "عدد",
+         ["پرینتر لیزری", "پرینتر جوهرافشان", "اسکنر", "کارتریج مشکی", "کارتریج رنگی",
+          "تونر مشکی", "تونر رنگی", "درام پرینتر", "چیپ کارتریج", "مخزن جوهر"],
+         ["مدل اصلی", "مدل سازگار", "ظرفیت معمولی", "ظرفیت بالا",
+          "بسته تکی", "بسته دوتایی", "رنگ مشکی", "رنگ سه‌رنگ"]),
+        ("برق و روشنایی", "عدد",
+         ["لامپ LED", "چراغ سقفی", "چراغ رومیزی", "چراغ اضطراری", "چراغ مطالعه",
+          "چندراهی برق", "محافظ برق", "دوشاخه برق", "پریز برق", "کلید برق",
+          "سرپیچ لامپ", "باتری قلمی", "باتری نیم‌قلمی", "باتری کتابی",
+          "شارژر باتری", "آداپتور برق", "سیم رابط", "نوار عایق برق"],
+         ["توان ۵ وات", "توان ۹ وات", "توان ۱۲ وات", "توان ۱۸ وات",
+          "مدل روکار", "مدل توکار", "رنگ سفید", "رنگ مشکی"]),
+        ("تأسیسات و اتصالات", "عدد",
+         ["شلنگ آب", "شلنگ رابط", "لوله آب", "اتصال زانویی", "اتصال سه‌راهی",
+          "مغزی لوله", "بوشن", "مهره ماسوره", "شیر آب", "شیر پیسوار",
+          "واشر آب‌بندی", "نوار تفلون", "بست لوله", "سرشیر", "سردوش"],
+         ["سایز ۱/۲ اینچ", "سایز ۳/۴ اینچ", "سایز ۱ اینچ", "قطر ۲۰ میلی‌متر",
+          "قطر ۲۵ میلی‌متر", "قطر ۳۲ میلی‌متر", "مدل فلزی", "مدل پلیمری"]),
+        ("ابزار عمومی و ملزومات تعمیرات", "عدد",
+         ["متر اندازه‌گیری", "تراز دستی", "پیچ‌گوشتی دوسو", "پیچ‌گوشتی چهارسو",
+          "آچار فرانسه", "آچار آلن", "انبردست", "دم‌باریک", "چکش معمولی",
+          "گیره رومیزی", "جعبه ابزار", "نردبان اداری", "چراغ قوه", "کاتر اداری",
+          "تیغ یدک کاتر"],
+         ["سایز کوچک", "سایز متوسط", "سایز بزرگ", "طول ۳ متر",
+          "طول ۵ متر", "طول ۷٫۵ متر", "مدل فلزی", "مدل عایق‌دار"]),
+        ("نظافت و بهداشت محیط", "عدد",
+         ["دستمال کاغذی", "دستمال حوله‌ای", "دستمال میکروفایبر", "دستمال نظافت",
+          "کیسه زباله", "سطل زباله", "جارو", "خاک‌انداز", "تی زمین‌شوی",
+          "یدک تی", "زمین‌شوی نخی", "اسکاچ ظرف‌شویی", "ابر نظافت",
+          "مایع دست‌شویی", "جا‌مایع دست‌شویی"],
+         ["سایز کوچک", "سایز متوسط", "سایز بزرگ", "بسته ۲ عددی",
+          "بسته ۵ عددی", "بسته ۱۰ عددی", "رنگ آبی", "رنگ سبز"]),
+        ("بسته‌بندی و ارسال", "بسته",
+         ["کارتن بسته‌بندی", "پاکت اداری", "پاکت حباب‌دار", "پاکت A4",
+          "پاکت A5", "پاکت نامه", "لیبل کاغذی", "برچسب اموال", "نایلون بسته‌بندی",
+          "سلفون بسته‌بندی", "طلق محافظ", "نخ بسته‌بندی"],
+         ["سایز کوچک", "سایز متوسط", "سایز بزرگ", "بسته ۱۰ عددی",
+          "بسته ۲۵ عددی", "بسته ۵۰ عددی", "رنگ سفید", "رنگ شفاف"]),
+        ("مبلمان و تجهیزات اداری", "عدد",
+         ["صندلی اداری", "صندلی کارمندی", "صندلی انتظار", "میز اداری",
+          "میز کارشناسی", "میز جلسات", "فایل کشویی", "کمد بایگانی",
+          "قفسه فلزی", "کتابخانه اداری"],
+         ["رنگ سفید", "رنگ مشکی", "رنگ طوسی", "رنگ قهوه‌ای",
+          "سایز کوچک", "سایز متوسط", "سایز بزرگ", "مدل چرخ‌دار"])
+    ]
+    result, seen = [], set()
+    for category, unit, products, variants in groups:
+        for product in products:
+            for name in [product] + [product + " " + variant for variant in variants]:
+                key = name.replace("ي", "ی").replace("ك", "ک").casefold()
+                if key not in seen:
+                    seen.add(key)
+                    result.append({"name": name, "unit": unit, "note": category})
+    return result
+
+
 class Store:
     """ذخیره امن اطلاعات برنامه با اعتبارسنجی ساختار و نسخه پشتیبان."""
     def __init__(self):
         base = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
         os.makedirs(base, exist_ok=True)
         self.path = os.path.join(base, "data.json")
-        goods = ["موس", "موتور", "مواد مصرفی", "مانیتور", "کیبورد", "کاغذ A4", "کارتریج", "پرینتر"]
-        self.data = {"requests": [], "goods": [{"name": n, "unit": "عدد", "note": ""} for n in goods],
+        self.data = {"requests": [], "goods": build_default_goods(),
                      "signers": [{"first": "", "last": "", "role": ""} for _ in range(SIGNER_COUNT)],
-                     "learned_words": [], "settings": {"font": "", "size": 10, "animations": True}}
+                     "learned_words": {}, "excluded_words": {},
+                     "settings": {"font": "", "size": 10, "animations": True,
+                                  "template_elements": [], "template_path": "", "logo_path": ""}}
         self.load_error = ""
         if os.path.exists(self.path):
             try:
@@ -93,6 +184,25 @@ class Store:
                 except OSError:
                     backup = self.path
                 self.load_error = f"فایل اطلاعات معتبر نبود و نگه داشته شد:\n{backup}\n{error}"
+        self._seed_default_goods()
+
+    def _seed_default_goods(self):
+        """بانک پایه را به داده‌های قبلی اضافه می‌کند و اطلاعات اختصاصی کاربر را نگه می‌دارد."""
+        current = self.data.get("goods", [])
+        known = {
+            str(item.get("name", "")).strip().replace("ي", "ی").replace("ك", "ک").casefold()
+            for item in current if isinstance(item, dict)
+        }
+        added = 0
+        for item in build_default_goods():
+            key = item["name"].replace("ي", "ی").replace("ك", "ک").casefold()
+            if key not in known:
+                current.append(item)
+                known.add(key)
+                added += 1
+        self.data["goods"] = current
+        if added:
+            self.save()
 
     @staticmethod
     def _text(value):
@@ -151,11 +261,14 @@ class Store:
                     seen_words.add(key)
                     clean_list.append(word)
             clean_words[str(field)] = clean_list
+        template_elements = settings.get("template_elements", [])
+        if not isinstance(template_elements, list):
+            template_elements = []
         self.data = {"requests": clean_requests, "goods": clean_goods, "signers": clean_signers,
                      "learned_words": clean_words, "excluded_words": clean_excluded,
                      "settings": {"font": self._text(settings.get("font","")), "size": size,
                                   "animations": bool(settings.get("animations", True)),
-                                  "template_elements": [e for e in settings.get("template_elements", []) if isinstance(e, dict)][:100],
+                                  "template_elements": [e for e in template_elements if isinstance(e, dict)][:100],
                                   "template_path": self._text(settings.get("template_path", "")),
                                   "logo_path": self._text(settings.get("logo_path", ""))}}
 
@@ -634,6 +747,7 @@ class RequestPage(Page):
                     QMessageBox.warning(self, "مقدار نامعتبر", f"مقدار «{item[key]}» عدد نیست.")
                     return False
         requests = self.store.data["requests"]
+        old_requests = copy.deepcopy(requests)
         old = next((r for r in requests if r.get("id") == self.current_id), None)
         number_key = values["number"].strip().translate(EN_DIGITS)
         duplicate = next((r for r in requests if r.get("id") != self.current_id
@@ -651,6 +765,7 @@ class RequestPage(Page):
         else:
             requests.append(record)
         if not self.store.save():
+            self.store.data["requests"] = old_requests
             return False
         self.current_id, self.dirty = record["id"], False
         self.app.toast("درخواست ذخیره شد")
@@ -716,11 +831,15 @@ class HistoryPage(Page):
     def delete(self):
         record = self.selected()
         if record and confirm(self, f"درخواست «{record['subject']}» حذف شود؟"):
+            old_requests = copy.deepcopy(self.store.data["requests"])
             self.store.data["requests"].remove(record)
-            self.store.save()
+            if not self.store.save():
+                self.store.data["requests"] = old_requests
+                return
             if self.app.request.current_id == record["id"]:
                 self.app.request.load(None)
             self.refresh()
+            self.app.dashboard.refresh()
 
 
 class GridEditorPage(Page):
@@ -796,11 +915,23 @@ class CatalogPage(GridEditorPage):
             self.save()
 
     def save(self):
-        self.store.data["goods"] = [g for g in self.read() if g["name"]]
+        old_goods = copy.deepcopy(self.store.data["goods"])
+        cleaned, seen = [], set()
+        for item in self.read():
+            name = item["name"].strip()
+            key = name.replace("ي", "ی").replace("ك", "ک").casefold()
+            if name and key not in seen:
+                item["name"] = name
+                seen.add(key)
+                cleaned.append(item)
+        self.store.data["goods"] = cleaned
         if self.store.save():
             self.dirty = False
             self.refresh()
+            self.app.dashboard.refresh()
             self.app.toast("بانک کالا ذخیره شد")
+        else:
+            self.store.data["goods"] = old_goods
 
 
 
@@ -1263,10 +1394,7 @@ class PrintPage(Page):
         if record is None and self.store.data["requests"]:
             record = self.store.data["requests"][-1]
         if record is not None:
-            renderer = FormRenderer(
-                record, [], QApplication.font().family(),
-                self.store.data["settings"].get("template_elements", [])
-            )
+            renderer = FormRenderer(record, [], QApplication.font().family(), [])
             image = QImage(renderer.W, renderer.H, QImage.Format_ARGB32)
             image.fill(Qt.white)
             painter = QPainter(image)
@@ -1319,7 +1447,6 @@ class PrintPage(Page):
         self.store.data["settings"]["template_elements"]=[]; self.store.save(); self.rebuild_editor(); self.render_preview()
 
     def refresh(self, select=None):
-        self.rebuild_editor()
         select = select or self.requests.currentData()
         self.requests.blockSignals(True)
         self.requests.clear()
@@ -1329,6 +1456,7 @@ class PrintPage(Page):
         if index >= 0:
             self.requests.setCurrentIndex(index)
         self.requests.blockSignals(False)
+        self.rebuild_editor()
         self.render_preview()
 
     def job(self):
@@ -1355,7 +1483,7 @@ class PrintPage(Page):
             "خروجی چاپ و PDF از همین قالب ذخیره‌شده ساخته می‌شود."
         )
         dialog.setDetailedText(
-            "مهم: نشانه‌های داخل قالب را دقیقاً حفظ کنید؛ نام و املای آن‌ها را تغییر ندهید.\\n\\n"
+            "مهم: نشانه‌های داخل قالب را دقیقاً حفظ کنید؛ نام و املای آن‌ها را تغییر ندهید.\n\n"
             "<تاریخ>، <شماره>، <واحد>، <درخواست‌کننده>، <موضوع>، <جمع>، "
             "<نسخه>، <صفحه>، <تعدادصفحه>\\n"
             "<ردیف1> تا <ردیف10>\\n"
@@ -1720,7 +1848,8 @@ class MainWindow(QMainWindow):
 
     def show_print(self, request_id):
         self.printing.refresh(request_id)
-        self.go(5)
+        self.stack.setCurrentIndex(4)
+        self.nav.button(4).setChecked(True)
         
 
 
