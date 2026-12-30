@@ -1424,7 +1424,7 @@ class PrintPage(Page):
             ExcelTemplateEngine.excel_action(book, printer_name=printer_name)
             self.app.toast(f"درخواست برای چاپگر «{printer_name}» ارسال شد")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            QMessageBox.critical(host, "پیش‌نمایش و چاپ", f"عملیات چاپ انجام نشد:\\n{error}\\n\\nبرای پیش‌نمایش و چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
+            QMessageBox.critical(host, "پیش‌نمایش و چاپ", f"عملیات چاپ انجام نشد:\n{error}\n\nبرای پیش‌نمایش و چاپ، Microsoft Excel باید روی ویندوز نصب باشد.")
         finally:
             if book and os.path.exists(book):
                 try: os.remove(book)
