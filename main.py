@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QFileDialog, QFontComboBox, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
     QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
-    QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem, QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem,
+    QGraphicsScene, QGraphicsView, QGraphicsRectItem, QGraphicsTextItem,
     QVBoxLayout, QWidget)
 
 ITEMS_PER_PAGE = 10
