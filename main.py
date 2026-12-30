@@ -1,0 +1,1076 @@
+# -*- coding: utf-8 -*-
+"""نرم‌افزار مدیریت درخواست خرید — PySide6 — اجرا: python main.py"""
+import copy
+import datetime
+import html
+import json
+import os
+import re
+import shutil
+import sys
+import uuid
+
+from PySide6.QtCore import (Qt, QEasingCurve, QMarginsF, QPoint, QPropertyAnimation, QRectF,
+                            QStandardPaths, QStringListModel, QTimer)
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QImage, QPageLayout, QPageSize,
+                           QPainter, QPdfWriter, QPen, QPixmap, QTextOption)
+from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog,
+    QFileDialog, QFontComboBox, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
+    QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget)
+
+ITEMS_PER_PAGE = 10
+SIGNER_COUNT = 7
+FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+EN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+# اصلاح‌های پیشنهادی (فقط نمایش داده می‌شوند)
+CORRECTIONS = {
+    "درخاست": "درخواست", "درخوست": "درخواست", "لطفآ": "لطفاً", "لطفا": "لطفاً",
+    "حتما": "حتماً", "کامپیوطر": "کامپیوتر", "پرینطر": "پرینتر", "مصرفى": "مصرفی",
+}
+
+
+def fa(value):
+    return str(value).translate(FA_DIGITS)
+
+
+def to_number(text):
+    clean = str(text).translate(EN_DIGITS).replace(",", "").replace("٬", "").replace("٫", ".").strip()
+    try:
+        return float(clean)
+    except ValueError:
+        return None
+
+
+def money(value):
+    return fa(f"{value:,.0f}")
+
+
+def jalali_today():
+    g = datetime.date.today()
+    gy, gm, gd = g.year, g.month, g.day
+    offsets = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    gy2 = gy + 1 if gm > 2 else gy
+    days = (355666 + 365 * gy + (gy2 + 3) // 4 - (gy2 + 99) // 100
+            + (gy2 + 399) // 400 + gd + offsets[gm - 1])
+    jy = -1595 + 33 * (days // 12053)
+    days %= 12053
+    jy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        jy += (days - 1) // 365
+        days = (days - 1) % 365
+    if days < 186:
+        jm, jd = 1 + days // 31, 1 + days % 31
+    else:
+        jm, jd = 7 + (days - 186) // 30, 1 + (days - 186) % 30
+    return fa(f"{jy}/{jm:02d}/{jd:02d}")
+
+
+def suggest_correction(text):
+    fixed = text.replace("ي", "ی").replace("ك", "ک")
+    fixed = re.sub(r"[ \t]+", " ", fixed).strip()
+    fixed = re.sub(r" ([،؛.؟!:])", r"\1", fixed)
+    fixed = " ".join(CORRECTIONS.get(word, word) for word in fixed.split(" "))
+    return fixed if fixed and fixed != text else ""
+
+
+# ───────────────────────── داده‌ها ─────────────────────────
+class Store:
+    """ذخیره امن اطلاعات برنامه با اعتبارسنجی ساختار و نسخه پشتیبان."""
+    def __init__(self):
+        base = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
+        os.makedirs(base, exist_ok=True)
+        self.path = os.path.join(base, "data.json")
+        goods = ["موس", "موتور", "مواد مصرفی", "مانیتور", "کیبورد", "کاغذ A4", "کارتریج", "پرینتر"]
+        self.data = {"requests": [], "goods": [{"name": n, "unit": "عدد", "note": ""} for n in goods],
+                     "signers": [{"first": "", "last": "", "role": ""} for _ in range(SIGNER_COUNT)],
+                     "settings": {"font": "", "size": 10, "animations": True}}
+        self.load_error = ""
+        if os.path.exists(self.path):
+            try:
+                with open(self.path, encoding="utf-8") as handle:
+                    loaded = json.load(handle)
+                if not isinstance(loaded, dict):
+                    raise ValueError("ساختار فایل اطلاعات معتبر نیست.")
+                self._merge_and_validate(loaded)
+            except (OSError, ValueError, TypeError) as error:
+                backup = self.path + ".damaged-" + uuid.uuid4().hex[:6]
+                try:
+                    os.replace(self.path, backup)
+                except OSError:
+                    backup = self.path
+                self.load_error = f"فایل اطلاعات معتبر نبود و نگه داشته شد:\n{backup}\n{error}"
+
+    @staticmethod
+    def _text(value):
+        return str(value) if value is not None else ""
+
+    def _merge_and_validate(self, loaded):
+        requests, goods = loaded.get("requests", []), loaded.get("goods", self.data["goods"])
+        signers, settings = loaded.get("signers", self.data["signers"]), loaded.get("settings", {})
+        if not all(isinstance(x, list) for x in (requests, goods, signers)):
+            raise ValueError("ساختار فهرست‌ها معتبر نیست.")
+        clean_requests = []
+        for raw in requests:
+            if not isinstance(raw, dict): continue
+            items = raw.get("items", [])
+            if not isinstance(items, list): items = []
+            clean = {k: self._text(raw.get(k, "")) for k in
+                     ("id", "number", "date", "unit", "person", "subject", "created")}
+            clean["id"] = clean["id"] or uuid.uuid4().hex
+            clean["items"] = [{k: self._text(i.get(k, "")) for k in RequestPage.KEYS}
+                              for i in items if isinstance(i, dict)]
+            snap = raw.get("signers_snapshot")
+            if isinstance(snap, list):
+                clean["signers_snapshot"] = [{k: self._text(x.get(k, "")) for k in ("first","last","role")}
+                                             for x in snap[:SIGNER_COUNT] if isinstance(x, dict)]
+            clean_requests.append(clean)
+        clean_goods = [{k: self._text(x.get(k, "")) for k in ("name","unit","note")}
+                       for x in goods if isinstance(x, dict)]
+        clean_signers = [{k: self._text(x.get(k, "")) for k in ("first","last","role")}
+                         for x in signers[:SIGNER_COUNT] if isinstance(x, dict)]
+        clean_signers += [{"first":"","last":"","role":""} for _ in range(SIGNER_COUNT-len(clean_signers))]
+        if not isinstance(settings, dict): settings = {}
+        try: size = max(8, min(16, int(settings.get("size", 10))))
+        except (TypeError, ValueError): size = 10
+        self.data = {"requests": clean_requests, "goods": clean_goods, "signers": clean_signers,
+                     "settings": {"font": self._text(settings.get("font","")), "size": size,
+                                  "animations": bool(settings.get("animations", True))}}
+
+    def save(self):
+        temp = self.path + ".tmp"
+        try:
+            with open(temp, "w", encoding="utf-8") as handle:
+                json.dump(self.data, handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, self.path)
+            return True
+        except OSError as error:
+            try:
+                if os.path.exists(temp): os.remove(temp)
+            except OSError: pass
+            QMessageBox.critical(None, "خطای ذخیره", str(error))
+            return False
+
+    def create_backup(self, destination):
+        if not self.save(): return False
+        try:
+            shutil.copy2(self.path, destination)
+            return True
+        except OSError as error:
+            QMessageBox.critical(None, "پشتیبان‌گیری", str(error))
+            return False
+
+    def restore_backup(self, source):
+        try:
+            with open(source, encoding="utf-8") as handle: loaded = json.load(handle)
+            if not isinstance(loaded, dict): raise ValueError("ساختار فایل پشتیبان معتبر نیست.")
+            old = copy.deepcopy(self.data)
+            self._merge_and_validate(loaded)
+            if not self.save():
+                self.data = old
+                return False
+            return True
+        except (OSError, ValueError, TypeError) as error:
+            QMessageBox.critical(None, "بازیابی پشتیبان", f"فایل پشتیبان معتبر نیست:\n{error}")
+            return False
+
+    def goods_names(self):
+        return [g["name"] for g in self.data["goods"] if g.get("name")]
+
+
+# ───────────────────────── اجزای مشترک ─────────────────────────
+def add_shadow(widget, blur=32, alpha=38):
+    effect = QGraphicsDropShadowEffect(widget)
+    effect.setBlurRadius(blur)
+    effect.setOffset(0, 8)
+    effect.setColor(QColor(70, 100, 150, alpha))
+    widget.setGraphicsEffect(effect)
+
+
+def button(text, slot, kind="", icon=None):
+    btn = QPushButton(text)
+    btn.setCursor(Qt.PointingHandCursor)
+    if kind:
+        btn.setProperty("kind", kind)
+    if icon is not None:
+        btn.setIcon(QApplication.style().standardIcon(icon))
+    btn.clicked.connect(lambda _=False: slot())
+    return btn
+
+
+def card(title=""):
+    frame = QFrame()
+    frame.setObjectName("card")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(20, 18, 20, 18)
+    layout.setSpacing(12)
+    if title:
+        label = QLabel(title)
+        label.setObjectName("cardTitle")
+        layout.addWidget(label)
+    return frame, layout
+
+
+def row(*widgets, stretch=True):
+    layout = QHBoxLayout()
+    layout.setSpacing(8)
+    for widget in widgets:
+        layout.addWidget(widget)
+    if stretch:
+        layout.addStretch()
+    return layout
+
+
+def make_table(headers, editable=False, stretch_column=1):
+    table = QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(42)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SingleSelection)
+    table.setAlternatingRowColors(True)
+    table.setMinimumHeight(260)
+    header = table.horizontalHeader()
+    header.setSectionResizeMode(QHeaderView.Stretch)
+    header.setMinimumSectionSize(60)
+    header.setSectionResizeMode(stretch_column, QHeaderView.Stretch)
+    if not editable:
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    return table
+
+
+def set_row(table, index, values):
+    for column, value in enumerate(values):
+        item = QTableWidgetItem(str(value))
+        item.setTextAlignment(Qt.AlignCenter)
+        table.setItem(index, column, item)
+
+
+def confirm(parent, message):
+    box = QMessageBox(QMessageBox.Question, "تأیید", message, parent=parent)
+    yes = box.addButton("بله", QMessageBox.YesRole)
+    box.addButton("خیر", QMessageBox.NoRole)
+    box.exec()
+    return box.clickedButton() is yes
+
+
+class SuggestEdit(QLineEdit):
+    """پیشنهاد کلمه؛ متن فقط با انتخاب خود کاربر درج می‌شود."""
+
+    def __init__(self, words_provider, parent=None):
+        super().__init__(parent)
+        self.words_provider = words_provider
+        self.model = QStringListModel(self)
+        self.completer_ = QCompleter(self.model, self)
+        self.completer_.setWidget(self)
+        self.completer_.setCompletionMode(QCompleter.UnfilteredPopupCompletion)
+        self.completer_.activated[str].connect(self.setText)
+        self.textEdited.connect(self.show_suggestions)
+
+    def show_suggestions(self, text):
+        key = text.strip()
+        matches = [w for w in self.words_provider() if key and w.startswith(key) and w != key]
+        self.model.setStringList(matches[:8])
+        if matches:
+            self.completer_.complete()
+        else:
+            self.completer_.popup().hide()
+
+
+class SuggestDelegate(QStyledItemDelegate):
+    def __init__(self, words_provider, parent=None):
+        super().__init__(parent)
+        self.words_provider = words_provider
+
+    def createEditor(self, parent, option, index):
+        return SuggestEdit(self.words_provider, parent)
+
+
+class CorrectionBar(QFrame):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("hint")
+        layout = QHBoxLayout(self)
+        self.label = QLabel()
+        self.label.setWordWrap(True)
+        layout.addWidget(self.label, 1)
+        layout.addWidget(button("اعمال پیشنهاد", self.accept, "primary"))
+        layout.addWidget(button("نادیده گرفتن", self.hide))
+        self.apply = None
+        self.hide()
+
+    def offer(self, original, apply):
+        fixed = suggest_correction(original)
+        if not fixed:
+            self.hide()
+            return
+        self.apply = lambda: apply(fixed)
+        self.label.setText(f"پیشنهاد اصلاح: <b>{html.escape(fixed)}</b>")
+        self.show()
+
+    def accept(self):
+        action, self.apply = self.apply, None
+        self.hide()
+        if action:
+            action()
+
+
+class Page(QScrollArea):
+    def __init__(self, app, title, subtitle):
+        super().__init__()
+        self.app, self.store = app, app.store
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        body.setObjectName("pageBody")
+        self.layout_ = QVBoxLayout(body)
+        self.layout_.setContentsMargins(28, 24, 28, 24)
+        self.layout_.setSpacing(18)
+        for text, name in ((title, "title"), (subtitle, "subtitle")):
+            label = QLabel(text)
+            label.setObjectName(name)
+            self.layout_.addWidget(label)
+        self.setWidget(body)
+
+    def refresh(self):
+        pass
+
+
+# ───────────────────────── صفحات ─────────────────────────
+class DashboardPage(Page):
+    def __init__(self, app):
+        super().__init__(app, "داشبورد", "نمای کلی درخواست‌های خرید")
+        self.grid = QGridLayout()
+        self.grid.setSpacing(16)
+        self.cards, self.values = [], []
+        for name, caption in (("stat1", "کل درخواست‌ها"), ("stat2", "درخواست‌های امروز"),
+                              ("stat3", "کالاهای بانک"), ("stat4", "جمع برآورد")):
+            frame = QFrame()
+            frame.setObjectName(name)
+            frame.setMinimumHeight(112)
+            box = QVBoxLayout(frame)
+            label, value = QLabel(caption), QLabel()
+            value.setObjectName("statValue")
+            box.addWidget(label)
+            box.addWidget(value)
+            add_shadow(frame)
+            self.cards.append(frame)
+            self.values.append(value)
+        self.layout_.addLayout(self.grid)
+        frame, box = card("آخرین درخواست‌ها")
+        self.table = make_table(["شماره", "موضوع", "واحد", "تاریخ"])
+        box.addWidget(self.table)
+        box.addLayout(row(button("درخواست جدید", app.new_request, "primary"),
+                          button("مشاهده همه سوابق", lambda: app.go(2))))
+        self.layout_.addWidget(frame)
+        self.layout_.addStretch()
+        self.arrange()
+
+    def arrange(self):
+        columns = 4 if self.width() > 900 else 2
+        for index, frame in enumerate(self.cards):
+            self.grid.addWidget(frame, index // columns, index % columns)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange()
+
+    def refresh(self):
+        requests = self.store.data["requests"]
+        today = datetime.date.today().isoformat()
+        total = sum(to_number(i["price"]) or 0 for r in requests for i in r["items"])
+        stats = [fa(len(requests)), fa(sum(r.get("created") == today for r in requests)),
+                 fa(len(self.store.data["goods"])), money(total)]
+        for label, text in zip(self.values, stats):
+            label.setText(text)
+        recent = requests[::-1][:6]
+        self.table.setRowCount(len(recent))
+        for index, r in enumerate(recent):
+            set_row(self.table, index, [r["number"] or "—", r["subject"], r["unit"], r["date"] or "—"])
+
+
+class RequestPage(Page):
+    FIELDS = [("number", "شماره درخواست", False), ("date", "تاریخ", False),
+              ("unit", "نام واحد درخواست‌کننده *", True),
+              ("person", "نام و نام خانوادگی درخواست‌کننده *", True), ("subject", "موضوع *", True)]
+    KEYS = ["name", "qty", "approved", "price", "note"]
+
+    def __init__(self, app):
+        super().__init__(app, "ثبت درخواست خرید", "فیلدهای ستاره‌دار ضروری هستند")
+        self.current_id, self.dirty, self.loading = None, False, False
+        frame, box = card("مشخصات درخواست")
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        self.inputs = {}
+        for index, (key, caption, _) in enumerate(self.FIELDS):
+            edit = QLineEdit()
+            edit.setPlaceholderText("اختیاری" if key in ("number", "date") else "")
+            edit.textChanged.connect(self.mark_dirty)
+            self.inputs[key] = edit
+            r, c = (index // 2) * 2, index % 2
+            span = 2 if key == "subject" else 1
+            grid.addWidget(QLabel(caption), r, c, 1, span)
+            grid.addWidget(edit, r + 1, c, 1, span)
+        box.addLayout(grid)
+        box.addLayout(row(button("تاریخ امروز", lambda: self.inputs["date"].setText(jalali_today())),
+                          button("شماره خودکار", self.auto_number)))
+        self.correction = CorrectionBar()
+        box.addWidget(self.correction)
+        self.inputs["subject"].editingFinished.connect(
+            lambda: self.correction.offer(self.inputs["subject"].text(), self.inputs["subject"].setText))
+        self.layout_.addWidget(frame)
+
+        frame, box = card("اقلام درخواستی")
+        self.table = make_table(["ردیف", "شرح کالا", "مقدار درخواستی", "مقدار تصویبی",
+                                 "برآورد قیمت", "ملاحظات"], editable=True)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 60)
+        self.table.setMinimumHeight(360)
+        self.table.setItemDelegateForColumn(1, SuggestDelegate(self.store.goods_names, self.table))
+        self.table.itemChanged.connect(self.item_changed)
+        box.addWidget(self.table)
+        self.total = QLabel()
+        self.total.setObjectName("cardTitle")
+        actions = row(button("افزودن ردیف", self.add_row, "primary"),
+                      button("ویرایش خانه", self.edit_cell), button("حذف ردیف", self.remove_row, "danger"))
+        actions.addWidget(self.total)
+        box.addLayout(actions)
+        self.layout_.addWidget(frame)
+        self.layout_.addLayout(row(button("ذخیره درخواست", self.save, "primary"),
+                                   button("ذخیره و پیش‌نمایش چاپ", self.save_and_print),
+                                   button("فرم جدید", app.new_request)))
+        self.load(None)
+
+    def mark_dirty(self, *_):
+        if not self.loading:
+            self.dirty = True
+
+    def load(self, request):
+        self.loading = True
+        request = request or {"date": jalali_today(), "items": []}
+        self.current_id = request.get("id")
+        for key, edit in self.inputs.items():
+            edit.setText(request.get(key, ""))
+        self.table.setRowCount(0)
+        for item in request["items"] or [{}]:
+            self.add_row(item)
+        self.correction.hide()
+        self.loading = self.dirty = False
+        self.update_total()
+
+    def add_row(self, item=None):
+        item = item or {}
+        index = self.table.rowCount()
+        previous, self.loading = self.loading, True
+        self.table.insertRow(index)
+        set_row(self.table, index, [fa(index + 1)] + [item.get(k, "") for k in self.KEYS])
+        self.table.item(index, 0).setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        self.loading = previous
+        self.mark_dirty()
+
+    def edit_cell(self):
+        index = max(self.table.currentRow(), 0)
+        column = max(self.table.currentColumn(), 1)
+        if self.table.rowCount():
+            self.table.setCurrentCell(index, column)
+            self.table.editItem(self.table.item(index, column))
+
+    def remove_row(self):
+        index = self.table.currentRow()
+        if index < 0:
+            QMessageBox.information(self, "حذف ردیف", "ابتدا یک ردیف را انتخاب کنید.")
+            return
+        if self.table.item(index, 1).text() and not confirm(self, "ردیف انتخاب‌شده حذف شود؟"):
+            return
+        self.table.removeRow(index)
+        for i in range(self.table.rowCount()):
+            self.table.item(i, 0).setText(fa(i + 1))
+        self.correction.hide()
+        self.mark_dirty()
+        self.update_total()
+
+    def item_changed(self, item):
+        if self.loading or item.column() == 0:
+            return
+        self.mark_dirty()
+        self.update_total()
+        if item.column() in (1, 5):
+            self.correction.offer(item.text(), item.setText)
+
+    def items(self):
+        result = []
+        for r in range(self.table.rowCount()):
+            values = [self.table.item(r, c).text().strip() if self.table.item(r, c) else ""
+                      for c in range(1, 6)]
+            if any(values):
+                result.append(dict(zip(self.KEYS, values)))
+        return result
+
+    def update_total(self):
+        self.total.setText("جمع برآورد: " + money(sum(to_number(i["price"]) or 0 for i in self.items())))
+
+    def auto_number(self):
+        numbers = [to_number(r["number"]) for r in self.store.data["requests"]]
+        self.inputs["number"].setText(fa(int(max([n for n in numbers if n is not None], default=0)) + 1))
+
+    def save(self):
+        self.table.setCurrentItem(None)  # ثبت ویرایشگر باز
+        values = {k: e.text().strip() for k, e in self.inputs.items()}
+        for key, caption, required in self.FIELDS:
+            if required and not values[key]:
+                QMessageBox.warning(self, "فیلد ضروری", f"«{caption.rstrip(' *')}» را وارد کنید.")
+                self.inputs[key].setFocus()
+                return False
+        items = self.items()
+        if not items or any(not i["name"] for i in items):
+            QMessageBox.warning(self, "اقلام", "حداقل یک کالا لازم است و هر ردیف باید شرح داشته باشد.")
+            return False
+        for item in items:
+            for key in ("qty", "approved", "price"):
+                if item[key] and to_number(item[key]) is None:
+                    QMessageBox.warning(self, "مقدار نامعتبر", f"مقدار «{item[key]}» عدد نیست.")
+                    return False
+        requests = self.store.data["requests"]
+        old = next((r for r in requests if r.get("id") == self.current_id), None)
+        number_key = values["number"].strip().translate(EN_DIGITS)
+        duplicate = next((r for r in requests if r.get("id") != self.current_id
+                          and r.get("number", "").strip().translate(EN_DIGITS) == number_key and number_key), None)
+        if duplicate:
+            QMessageBox.warning(self, "شماره تکراری", "این شماره درخواست قبلاً ثبت شده است.")
+            self.inputs["number"].setFocus()
+            return False
+        record = dict(values, items=items, id=self.current_id or uuid.uuid4().hex,
+                      created=old.get("created", datetime.date.today().isoformat()) if old else datetime.date.today().isoformat(),
+                      signers_snapshot=copy.deepcopy(old.get("signers_snapshot", self.store.data["signers"])
+                                                     if old else self.store.data["signers"]))
+        if old:
+            requests[requests.index(old)] = record
+        else:
+            requests.append(record)
+        if not self.store.save():
+            return False
+        self.current_id, self.dirty = record["id"], False
+        self.app.toast("درخواست ذخیره شد")
+        return True
+
+    def save_and_print(self):
+        if self.save():
+            self.app.show_print(self.current_id)
+
+
+class HistoryPage(Page):
+    def __init__(self, app):
+        super().__init__(app, "سوابق درخواست‌ها", "جستجو، ویرایش، چاپ و حذف")
+        frame, box = card()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("جستجو در شماره، موضوع، واحد، نام یا کالا…")
+        self.search.textChanged.connect(lambda _: self.refresh())
+        box.addWidget(self.search)
+        self.table = make_table(["شماره", "موضوع", "واحد", "درخواست‌کننده", "تاریخ", "اقلام"])
+        self.table.doubleClicked.connect(lambda _: self.open())
+        box.addWidget(self.table)
+        box.addLayout(row(button("باز کردن و ویرایش", self.open, "primary"),
+                          button("پیش‌نمایش چاپ", self.preview), button("حذف", self.delete, "danger")))
+        self.layout_.addWidget(frame)
+        self.shown = []
+
+    def refresh(self):
+        key = self.search.text().strip().translate(EN_DIGITS)
+
+        def text_of(r):
+            parts = [r["number"], r["subject"], r["unit"], r["person"]] + [i["name"] for i in r["items"]]
+            return " ".join(parts).translate(EN_DIGITS)
+
+        self.shown = [r for r in self.store.data["requests"][::-1] if key in text_of(r)]
+        self.table.setRowCount(len(self.shown))
+        for index, r in enumerate(self.shown):
+            set_row(self.table, index, [r["number"] or "—", r["subject"], r["unit"], r["person"],
+                                        r["date"] or "—", fa(len(r["items"]))])
+
+    def selected(self):
+        index = self.table.currentRow()
+        if 0 <= index < len(self.shown):
+            return self.shown[index]
+        QMessageBox.information(self, "انتخاب", "ابتدا یک درخواست را انتخاب کنید.")
+        return None
+
+    def open(self):
+        record = self.selected()
+        if record and self.app.discard_ok():
+            self.app.request.load(copy.deepcopy(record))
+            self.app.go(1)
+
+    def preview(self):
+        record = self.selected()
+        if record:
+            self.app.show_print(record["id"])
+
+    def delete(self):
+        record = self.selected()
+        if record and confirm(self, f"درخواست «{record['subject']}» حذف شود؟"):
+            self.store.data["requests"].remove(record)
+            self.store.save()
+            if self.app.request.current_id == record["id"]:
+                self.app.request.load(None)
+            self.refresh()
+
+
+class GridEditorPage(Page):
+    """پایه صفحات دارای جدول ویرایشی (بانک کالا و امضاکنندگان)."""
+    KEYS, HEADERS = [], []
+
+    def __init__(self, app, title, subtitle):
+        super().__init__(app, title, subtitle)
+        frame, self.box = card()
+        self.table = make_table(self.HEADERS, editable=True, stretch_column=0)
+        self.table.setMinimumHeight(380)
+        self.table.itemChanged.connect(lambda _: self.mark())
+        self.box.addWidget(self.table)
+        self.layout_.addWidget(frame)
+        self.dirty = self.loading = False
+
+    def mark(self):
+        if not self.loading:
+            self.dirty = True
+
+    def fill(self, records):
+        self.loading = True
+        self.table.setRowCount(len(records))
+        for index, record in enumerate(records):
+            set_row(self.table, index, [record.get(k, "") for k in self.KEYS])
+        self.loading = False
+
+    def read(self):
+        self.table.setCurrentItem(None)
+        return [{k: (self.table.item(r, c).text().strip() if self.table.item(r, c) else "")
+                 for c, k in enumerate(self.KEYS)} for r in range(self.table.rowCount())]
+
+
+class CatalogPage(GridEditorPage):
+    KEYS, HEADERS = ["name", "unit", "note"], ["نام کالا", "واحد سنجش", "توضیحات"]
+
+    def __init__(self, app):
+        super().__init__(app, "بانک اطلاعات کالاها", "نام کالاها در پیشنهاد هوشمند استفاده می‌شود")
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("جستجوی کالا…")
+        self.search.textChanged.connect(lambda _: self.filter())
+        self.box.insertWidget(0, self.search)
+        self.box.addLayout(row(button("افزودن کالا", self.add, "primary"),
+                               button("ذخیره تغییرات", self.save),
+                               button("حذف کالا", self.delete, "danger")))
+
+    def refresh(self):
+        if not self.dirty:
+            self.fill(self.store.data["goods"])
+            self.filter()
+
+    def filter(self):
+        key = self.search.text().strip()
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, 0)
+            self.table.setRowHidden(r, key not in (item.text() if item else ""))
+
+    def add(self):
+        self.search.clear()
+        index = self.table.rowCount()
+        self.table.insertRow(index)
+        set_row(self.table, index, ["", "عدد", ""])
+        self.mark()
+        self.table.setCurrentCell(index, 0)
+        self.table.editItem(self.table.item(index, 0))
+
+    def delete(self):
+        index = self.table.currentRow()
+        if index < 0 or self.table.isRowHidden(index):
+            QMessageBox.information(self, "حذف", "ابتدا یک کالا را انتخاب کنید.")
+        elif confirm(self, "کالای انتخاب‌شده حذف شود؟"):
+            self.table.removeRow(index)
+            self.save()
+
+    def save(self):
+        self.store.data["goods"] = [g for g in self.read() if g["name"]]
+        if self.store.save():
+            self.dirty = False
+            self.refresh()
+            self.app.toast("بانک کالا ذخیره شد")
+
+
+class SignersPage(GridEditorPage):
+    KEYS, HEADERS = ["first", "last", "role"], ["نام", "نام خانوادگی", "سمت"]
+
+    def __init__(self, app):
+        super().__init__(app, "مدیریت امضاکنندگان", "هفت امضاکننده؛ برای ویرایش روی خانه دوبار کلیک کنید")
+        self.box.addLayout(row(button("ذخیره امضاکنندگان", self.save, "primary")))
+        self.fill(self.store.data["signers"])
+
+    def save(self):
+        self.store.data["signers"] = self.read()
+        if self.store.save():
+            self.dirty = False
+            self.app.toast("امضاکنندگان ذخیره شدند")
+
+
+class FormRenderer:
+    """ترسیم فرم در مختصات منطقی ۱۰۰۰×۱۴۱۴ (نسبت A4 و A5 یکسان است)."""
+    W, H = 1000, 1414
+
+    def __init__(self, request, signers, family):
+        self.request, self.signers, self.family = request, request.get('signers_snapshot', signers), family
+
+    def page_count(self):
+        return max(1, -(-len(self.request["items"]) // ITEMS_PER_PAGE))
+
+    def text(self, painter, rect, value, size=18, bold=False, align=Qt.AlignCenter):
+        option = QTextOption(align | Qt.AlignVCenter | Qt.AlignAbsolute)
+        option.setTextDirection(Qt.RightToLeft)
+        option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        inner = rect.adjusted(6, 2, -6, -2)
+        font = QFont(self.family)
+        font.setBold(bold)
+        while True:  # کوچک‌کردن قلم تا متن کامل جا شود
+            font.setPixelSize(size)
+            painter.setFont(font)
+            flags = int(Qt.TextWordWrap | Qt.TextWrapAnywhere)
+            needed = painter.fontMetrics().boundingRect(inner.toRect(), flags, value)
+            if size <= 7 or needed.height() <= inner.height():
+                break
+            size -= 1
+        painter.drawText(inner, value, option)
+
+    def paint(self, painter, page, copy_name):
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setLayoutDirection(Qt.RightToLeft)
+        painter.setPen(QPen(QColor("#2d3440"), 1.4))
+        r = self.request
+        self.text(painter, QRectF(200, 40, 600, 60), "فرم درخواست خرید", 34, True)
+        self.text(painter, QRectF(40, 40, 160, 30), "نسخه " + copy_name, 18, True)
+        self.text(painter, QRectF(40, 75, 160, 30), f"صفحه {fa(page + 1)} از {fa(self.page_count())}", 17)
+        info = [(QRectF(500, 130, 460, 46), "شماره: " + fa(r["number"])),
+                (QRectF(40, 130, 460, 46), "تاریخ: " + fa(r["date"])),
+                (QRectF(500, 176, 460, 56), "واحد: " + r["unit"]),
+                (QRectF(40, 176, 460, 56), "درخواست‌کننده: " + r["person"]),
+                (QRectF(40, 232, 920, 70), "موضوع: " + r["subject"])]
+        for rect, value in info:
+            painter.drawRect(rect)
+            self.text(painter, rect, value, 19, align=Qt.AlignRight)
+        columns = [("ردیف", 60), ("شرح کالا", 330), ("مقدار درخواستی", 120),
+                   ("مقدار تصویبی", 120), ("برآورد قیمت", 140), ("ملاحظات", 150)]
+        items = r["items"][page * ITEMS_PER_PAGE:(page + 1) * ITEMS_PER_PAGE]
+        y = 320
+        for line in range(-1, ITEMS_PER_PAGE):
+            height = 50 if line < 0 else 66
+            if line < 0:
+                values = [c[0] for c in columns]
+                painter.fillRect(QRectF(40, y, 920, height), QColor("#e8f1f8"))
+            elif line < len(items):
+                i = items[line]
+                price = to_number(i.get("price", ""))
+                values = [fa(page * ITEMS_PER_PAGE + line + 1), i.get("name", ""), fa(i.get("qty", "")),
+                          fa(i.get("approved", "")), money(price) if price is not None else "", i.get("note", "")]
+            else:
+                values = [""] * 6
+            x = 960
+            for (_, width), value in zip(columns, values):
+                x -= width
+                rect = QRectF(x, y, width, height)
+                painter.drawRect(rect)
+                self.text(painter, rect, value, 17, line < 0)
+            y += height
+        if page == self.page_count() - 1:
+            total = sum(to_number(i["price"]) or 0 for i in r["items"])
+            self.text(painter, QRectF(40, y + 4, 920, 36), "جمع برآورد: " + money(total),
+                      19, True, Qt.AlignRight)
+        for index, s in enumerate(self.signers):
+            line, col = divmod(index, 4)
+            per_line = 4 if line == 0 else SIGNER_COUNT - 4
+            width = 920 / per_line
+            rect = QRectF(960 - (col + 1) * width, 1090 + line * 140, width, 140)
+            painter.drawRect(rect)
+            name = f"{s['first']} {s['last']}".strip()
+            self.text(painter, QRectF(rect.x(), rect.y() + 4, width, 34), s["role"], 17, True)
+            self.text(painter, QRectF(rect.x(), rect.y() + 38, width, 34), name, 17)
+
+
+class PrintPage(Page):
+    def __init__(self, app):
+        super().__init__(app, "مرکز چاپ و PDF", "پیش‌نمایش دو نسخه حسابداری و انبار")
+        frame, box = card()
+        self.requests, self.copies, self.paper = QComboBox(), QComboBox(), QComboBox()
+        self.requests.setMinimumWidth(220)
+        self.copies.addItems(["هر دو نسخه", "حسابداری", "انبار"])
+        self.paper.addItems(["A4", "A5"])
+        for combo in (self.requests, self.copies, self.paper):
+            combo.currentIndexChanged.connect(lambda _: self.render_preview())
+        box.addLayout(row(QLabel("درخواست:"), self.requests))
+        box.addLayout(row(QLabel("نسخه:"), self.copies, QLabel("کاغذ:"), self.paper))
+        box.addLayout(row(button("ذخیره PDF", self.export_pdf, "primary", QStyle.SP_DialogSaveButton),
+                          button("چاپ", self.print_form)))
+        self.layout_.addWidget(frame)
+        self.preview = QVBoxLayout()
+        self.preview.setSpacing(16)
+        self.layout_.addLayout(self.preview)
+        self.layout_.addStretch()
+
+    def refresh(self, select=None):
+        select = select or self.requests.currentData()
+        self.requests.blockSignals(True)
+        self.requests.clear()
+        for r in self.store.data["requests"][::-1]:
+            self.requests.addItem(f"{r['number'] or '—'} | {r['subject']}", r["id"])
+        index = self.requests.findData(select)
+        if index >= 0:
+            self.requests.setCurrentIndex(index)
+        self.requests.blockSignals(False)
+        self.render_preview()
+
+    def job(self):
+        record = next((r for r in self.store.data["requests"]
+                       if r["id"] == self.requests.currentData()), None)
+        if not record:
+            return None, []
+        renderer = FormRenderer(record, self.store.data["signers"], QApplication.font().family())
+        choice = self.copies.currentText()
+        names = ["حسابداری", "انبار"] if self.copies.currentIndex() == 0 else [choice]
+        return renderer, [(n, p) for n in names for p in range(renderer.page_count())]
+
+    def render_preview(self):
+        while self.preview.count():
+            widget = self.preview.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
+        renderer, pages = self.job()
+        if not renderer:
+            empty = QLabel("هنوز درخواستی ذخیره نشده است.")
+            empty.setAlignment(Qt.AlignCenter)
+            self.preview.addWidget(empty)
+            return
+        width = 500 if self.paper.currentText() == "A4" else 360
+        ratio = self.devicePixelRatioF()
+        for name, page in pages:
+            image = QImage(int(width * ratio), int(width * ratio * renderer.H / renderer.W),
+                           QImage.Format_ARGB32)
+            image.fill(Qt.white)
+            painter = QPainter(image)
+            painter.scale(image.width() / renderer.W, image.height() / renderer.H)
+            renderer.paint(painter, page, name)
+            painter.end()
+            pixmap = QPixmap.fromImage(image)
+            pixmap.setDevicePixelRatio(ratio)
+            label = QLabel()
+            label.setPixmap(pixmap)
+            label.setAlignment(Qt.AlignCenter)
+            self.preview.addWidget(label)
+
+    def page_size(self):
+        return QPageSize(QPageSize.A4 if self.paper.currentText() == "A4" else QPageSize.A5)
+
+    def draw_job(self, device, renderer, pages):
+        painter = QPainter()
+        if not painter.begin(device):
+            return False
+        for index, (name, page) in enumerate(pages):
+            if index:
+                device.newPage()
+            area = painter.viewport()
+            scale = min(area.width() / renderer.W, area.height() / renderer.H)
+            painter.save()
+            painter.translate((area.width() - renderer.W * scale) / 2, 0)
+            painter.scale(scale, scale)
+            renderer.paint(painter, page, name)
+            painter.restore()
+        return painter.end()
+
+    def export_pdf(self):
+        renderer, pages = self.job()
+        if not renderer:
+            QMessageBox.information(self, "PDF", "ابتدا یک درخواست ذخیره کنید.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "ذخیره PDF", "purchase-request.pdf", "PDF (*.pdf)")
+        if not path:
+            return
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+        writer = QPdfWriter(path)
+        writer.setResolution(300)
+        writer.setPageSize(self.page_size())
+        writer.setPageOrientation(QPageLayout.Portrait)
+        writer.setPageMargins(QMarginsF(5, 5, 5, 5), QPageLayout.Millimeter)
+        if self.draw_job(writer, renderer, pages):
+            self.app.toast("فایل PDF ذخیره شد")
+        else:
+            QMessageBox.critical(self, "PDF", "ساخت فایل ناموفق بود؛ شاید فایل باز است.")
+
+    def print_form(self):
+        renderer, pages = self.job()
+        if not renderer:
+            QMessageBox.information(self, "چاپ", "ابتدا یک درخواست ذخیره کنید.")
+            return
+        printer = QPrinter(QPrinter.HighResolution)
+        printer.setPageSize(self.page_size())
+        printer.setPageOrientation(QPageLayout.Portrait)
+        if QPrintDialog(printer, self).exec() == QDialog.Accepted:
+            if self.draw_job(printer, renderer, pages):
+                self.app.toast("به چاپگر ارسال شد")
+            else:
+                QMessageBox.critical(self, "چاپ", "چاپ انجام نشد.")
+
+
+class SettingsPage(Page):
+    def __init__(self, app):
+        super().__init__(app, "تنظیمات", "ظاهر برنامه")
+        settings = self.store.data["settings"]
+        frame, box = card("قلم و جلوه‌ها")
+        self.font_box = QFontComboBox()
+        self.font_box.setCurrentFont(QFont(QApplication.font().family()))
+        self.size = QSpinBox()
+        self.size.setRange(8, 16)
+        self.size.setValue(settings["size"])
+        self.animations = QCheckBox("انیمیشن جابه‌جایی صفحات")
+        self.animations.setChecked(settings["animations"])
+        box.addLayout(row(QLabel("قلم:"), self.font_box))
+        box.addLayout(row(QLabel("اندازه:"), self.size))
+        box.addWidget(self.animations)
+        box.addLayout(row(button("اعمال و ذخیره", self.apply, "primary")))
+        info = QLabel("محل ذخیره اطلاعات:\n" + self.store.path)
+        info.setWordWrap(True)
+        info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.addWidget(info)
+        self.layout_.addWidget(frame)
+        self.layout_.addStretch()
+
+    def apply(self):
+        self.store.data["settings"] = {"font": self.font_box.currentFont().family(),
+                                       "size": self.size.value(),
+                                       "animations": self.animations.isChecked()}
+        if self.store.save():
+            self.app.apply_style()
+            self.app.toast("تنظیمات ذخیره شد")
+
+
+# ───────────────────────── پنجره اصلی ─────────────────────────
+QSS = """
+* { color: #353b48; }
+QMainWindow, QDialog, QMessageBox { background: #f5f7fb; }
+#root { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+    stop:0 #fbf9f5, stop:0.35 #e3f2fc, stop:0.7 #dff6f3, stop:1 #eee8fa); }
+QScrollArea, #pageBody, QStackedWidget { background: transparent; }
+#sidebar, #card { background: rgba(255,255,255,165); border: 1px solid rgba(255,255,255,235);
+    border-radius: 20px; }
+#brand { font-size: 17pt; font-weight: bold; color: #3f6f9f; padding: 12px; }
+#title { font-size: 20pt; font-weight: bold; }
+#subtitle { color: #7b8494; }
+#cardTitle { font-size: 12pt; font-weight: bold; }
+#statValue { font-size: 21pt; font-weight: bold; }
+#stat1, #stat2, #stat3, #stat4 { border: 1px solid white; border-radius: 20px; }
+#stat1 { background: rgba(196,226,250,190); } #stat2 { background: rgba(192,240,232,190); }
+#stat3 { background: rgba(224,214,248,190); } #stat4 { background: rgba(255,255,255,200); }
+#hint { background: #f0ecfd; border: 1px solid #d8cff5; border-radius: 12px; }
+#toast { background: #d9f5ee; border: 1px solid #8fd8c8; border-radius: 14px; padding: 12px 24px; }
+QPushButton { background: rgba(255,255,255,215); border: 1px solid #d8e0ea; border-radius: 11px;
+    padding: 9px 16px; }
+QPushButton:hover { background: #eef7ff; border-color: #9fc9ee; }
+QPushButton:pressed { background: #dcecfa; }
+QPushButton[kind="primary"] { font-weight: bold; border: none; color: #173c4a;
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #9fe3da, stop:1 #acd2f7); }
+QPushButton[kind="primary"]:hover { background: #a9dcea; }
+QPushButton[kind="danger"] { color: #b0455a; }
+QPushButton[kind="nav"] { text-align: right; background: transparent; border: none; padding: 12px 16px; }
+QPushButton[kind="nav"]:hover { background: rgba(255,255,255,200); }
+QPushButton[kind="nav"]:checked { font-weight: bold;
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #d5ccf5, stop:1 #c5e8f6); }
+QLineEdit, QComboBox, QSpinBox { background: rgba(255,255,255,230); border: 1px solid #d6deea;
+    border-radius: 10px; padding: 7px 10px; selection-background-color: #b9dcf5; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 1px solid #6fc3c0; }
+QTableWidget QLineEdit { border-radius: 0; padding: 2px 6px; }
+QTableWidget { background: rgba(255,255,255,190); alternate-background-color: #f4f8fc;
+    border: 1px solid #dde5ef; border-radius: 12px; gridline-color: #e3e9f2;
+    selection-background-color: #d5ecf8; selection-color: #222a36; }
+QHeaderView::section { background: #e8f0f9; border: none; border-bottom: 1px solid #d3deeb;
+    padding: 9px; font-weight: bold; }
+QAbstractItemView { background: white; }
+"""
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.store = Store()
+        self.setWindowTitle("مدیریت درخواست خرید")
+        self.resize(1200, 780)
+        self.setMinimumSize(820, 560)
+        root = QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(16, 16, 16, 16)
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(220)
+        add_shadow(sidebar)
+        menu = QVBoxLayout(sidebar)
+        brand = QLabel("◈ سامانه خرید")
+        brand.setObjectName("brand")
+        menu.addWidget(brand)
+        self.stack = QStackedWidget()
+        layout.addWidget(sidebar)  # در حالت راست‌چین، سمت راست
+        layout.addWidget(self.stack, 1)
+
+        self.apply_style()
+        self.dashboard = DashboardPage(self)
+        self.request = RequestPage(self)
+        self.history = HistoryPage(self)
+        self.catalog = CatalogPage(self)
+        self.signers = SignersPage(self)
+        self.printing = PrintPage(self)
+        self.settings = SettingsPage(self)
+        entries = [
+            ("داشبورد", self.dashboard, QStyle.SP_ComputerIcon),
+            ("ثبت درخواست", self.request, QStyle.SP_FileIcon),
+            ("سوابق درخواست‌ها", self.history, QStyle.SP_FileDialogDetailedView),
+            ("بانک کالاها", self.catalog, QStyle.SP_DirIcon),
+            ("امضاکنندگان", self.signers, QStyle.SP_DialogApplyButton),
+            ("چاپ و PDF", self.printing, QStyle.SP_DialogSaveButton),
+            ("تنظیمات", self.settings, QStyle.SP_FileDialogContentsView),
+        ]
+        self.nav = QButtonGroup(self)
+        for index, (caption, page, icon) in enumerate(entries):
+            self.stack.addWidget(page)
+            btn = button(caption, lambda i=index: self.go(i), "nav", icon)
+            btn.setCheckable(True)
+            self.nav.addButton(btn, index)
+            menu.addWidget(btn)
+        menu.addStretch()
+
+        self.toast_label = QLabel(root)
+        self.toast_label.setObjectName("toast")
+        self.toast_label.hide()
+        self.toast_timer = QTimer(self)
+        self.toast_timer.setSingleShot(True)
+        self.toast_timer.timeout.connect(self.toast_label.hide)
+        self.animation = None
+        self.go(0)
+
+    def apply_style(self):
+        settings = self.store.data["settings"]
+        families = QFontDatabase.families()
+        wanted = [settings["font"], "Vazirmatn", "Segoe UI", "Tahoma"]
+        family = next((f for f in wanted if f in families), QApplication.font().family())
+        app = QApplication.instance()
+        app.setFont(QFont(family, settings["size"]))
+        app.setStyleSheet(QSS + f'* {{ font-family: "{family}"; }} QWidget {{ font-size: {settings["size"]}pt; }}'
+                          "#title {font-size:20pt;} #brand {font-size:17pt;} #statValue {font-size:21pt;}")
+
+    def go(self, index):
+        page = self.stack.widget(index)
+        if self.animation:
+            self.animation.stop()
+        page.refresh()
+        self.stack.setCurrentIndex(index)
